@@ -112,6 +112,10 @@ struct MCPServer: Sendable {
             // carries the null id JSON-RPC reserves for exactly this.
             return failure(id: .null, code: Self.parseError, message: "invalid JSON")
         }
+        guard request.objectValue != nil else {
+            return failure(
+                id: .null, code: Self.invalidRequest, message: "request must be a JSON object")
+        }
         let id = request["id"]
         guard let method = request["method"]?.stringValue else {
             guard let id, !id.isNull else { return nil }
@@ -324,19 +328,33 @@ enum PlaytestServer {
         // sessions. A turn is microseconds of engine work, so that is nothing;
         // readers still overtake freely, which is the case the concurrency was
         // for.
-        await withDiscardingTaskGroup { group in
+        let maxConcurrentReaders = 8
+        await withTaskGroup(of: Void.self) { group in
+            var inFlight = 0
             for await frame in StdioReader.frames(from: STDIN_FILENO) {
                 if server.mutatesState(line: frame) {
+                    // Drain in-flight readers before running a mutator so a
+                    // write never overtakes an earlier read on the same session.
+                    if inFlight > 0 {
+                        await group.waitForAll()
+                        inFlight = 0
+                    }
                     if let response = await server.handle(line: frame) {
                         await writer.write(response)
                     }
                     continue
                 }
+                if inFlight >= maxConcurrentReaders {
+                    await group.next()
+                    inFlight -= 1
+                }
+                inFlight += 1
                 group.addTask {
                     guard let response = await server.handle(line: frame) else { return }
                     await writer.write(response)
                 }
             }
+            await group.waitForAll()
         }
     }
 
@@ -363,6 +381,9 @@ enum PlaytestServer {
     ///
     /// - Returns: the descriptor the protocol goes out on.
     private static func claimProtocolChannel() -> Int32 {
+        // Ignore SIGPIPE so a client closing its read end during an async
+        // response returns EPIPE instead of killing the entire server process.
+        _ = signal(SIGPIPE, SIG_IGN)
         let duplicate = dup(STDOUT_FILENO)
         // A failed `dup` means the process is out of descriptors, which is not
         // a reason to redirect the only channel there is; speak on stdout and

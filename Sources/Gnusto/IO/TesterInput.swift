@@ -26,14 +26,15 @@ public enum TesterInput {
     /// - Parameter line: the raw line the tester typed.
     /// - Returns: the transcript command, or `nil` for an ordinary command.
     static func transcriptCommand(_ line: String) -> TranscriptCommand? {
-        let words = line.trimmingCharacters(in: .whitespaces)
-            .split(separator: " ", omittingEmptySubsequences: true)
-        guard let verb = words.first?.lowercased() else { return nil }
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return nil }
+        let verbEnd = trimmed.firstIndex(where: \.isWhitespace) ?? trimmed.endIndex
+        let verb = trimmed[..<verbEnd].lowercased()
+        let rest = trimmed[verbEnd...].trimmingCharacters(in: .whitespaces)
         switch verb {
         case "script":
-            let name = words.dropFirst().joined(separator: " ")
-            return .start(name: name.isEmpty ? nil : name)
-        case "unscript" where words.count == 1:
+            return .start(name: rest.isEmpty ? nil : rest)
+        case "unscript" where rest.isEmpty:
             return .stop
         default:
             return nil

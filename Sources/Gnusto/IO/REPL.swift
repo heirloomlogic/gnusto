@@ -165,12 +165,20 @@ public struct REPL: Sendable {
                 io.write("\(world.definition.text.savePathRefused())\n\n")
                 return recorder
             }
-            recorder?.close()  // a second `script` replaces the active recording
             let url = TranscriptStore.url(
                 forName: name, gameTitled: world.definition.title, environment: environment)
+            // Open the new file before closing the existing recording (unless
+            // replacing the exact same path) so an unwritable path never kills
+            // an active recording.
+            if recorder?.path == url.path {
+                recorder?.close()
+            }
             guard let started = try? TranscriptRecorder(url: url) else {
                 io.write("[Couldn't start transcript recording.]\n\n")
-                return nil
+                return recorder?.path == url.path ? nil : recorder
+            }
+            if recorder?.path != url.path {
+                recorder?.close()
             }
             io.write("[Recording transcript to \(shellEscaped(started.path))]\n\n")
             return started

@@ -255,6 +255,65 @@ struct AuditRegressionTests {
         #expect(after.result.prose.isEmpty)
         #expect(await world.state.moves == movesAtEnd)
     }
+
+    // MARK: - Playtest MCP & Route Hardening
+
+    @Test("MCPServer.handle rejects non-object JSON values and batches with -32600")
+    func mcpServerRejectsNonObjectAndBatchJSON() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let server = MCPServer(
+            name: "gnusto-playtest",
+            version: "test",
+            instructions: nil,
+            tools: PlaytestTools.table(
+                for: try PreparedGame(OperaHouse()),
+                environment: ["GNUSTO_PLAYTEST_DIR": root.path]))
+
+        let invalidFrames = [
+            "[]",
+            #"[{"jsonrpc":"2.0","id":1,"method":"initialize"}]"#,
+            "123",
+            "\"hi\"",
+            "null",
+        ]
+        for invalid in invalidFrames {
+            let raw = try #require(await server.handle(line: invalid))
+            let json = try JSONValue(text: raw)
+            #expect(json["error"]?["code"]?.intValue == -32600)
+        }
+    }
+
+    @Test("PlaytestRoute.load rejects transcript commands inside route files")
+    func playtestRouteRejectsScriptCommands() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let env = ["GNUSTO_PLAYTEST_ROUTES": dir.path]
+        let routesDir = PlaytestRoute.root(game: "OperaHouse", environment: env)
+        try FileManager.default.createDirectory(at: routesDir, withIntermediateDirectories: true)
+        try #"{"seed":0,"commands":["script /tmp/escape.txt"]}"#.write(
+            to: routesDir.appendingPathComponent("bad.json"), atomically: true, encoding: .utf8)
+
+        #expect(throws: PlaytestError.self) {
+            _ = try PlaytestRoute.load(named: "bad", game: "OperaHouse", environment: env)
+        }
+    }
+
+    @Test("PlaytestReplay expect does not match echoed player command lines")
+    func playtestReplayExpectIgnoresCommandEcho() async throws {
+        let prepared = try PreparedGame(OperaHouse())
+        let outcome = try await PlaytestReplay.run(
+            prepared: prepared,
+            commands: ["examine xyzzyecho"],
+            seed: 0,
+            expect: "> examine xyzzyecho")
+        let verdict = try #require(outcome.verdict)
+        #expect(!verdict.found)
+    }
 }
 
 extension Gnusto.Intent {

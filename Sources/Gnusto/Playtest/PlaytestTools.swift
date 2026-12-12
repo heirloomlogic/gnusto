@@ -332,7 +332,7 @@ enum PlaytestTools {
             outputSchema: vocabularySchema,
             handler: { arguments in
                 _ = try await sessions.session(arguments, oracle: true)
-                let words = try strings(arguments, "words")
+                let words = try strings(arguments, "words", nonEmpty: true)
                 // Read off the definition rather than a world: the answer is a
                 // fact about the game type, so a session that has been evicted
                 // is not replayed just to be asked a question about its
@@ -448,7 +448,7 @@ enum PlaytestTools {
             outputSchema: resolveSchema,
             handler: { arguments in
                 let session = try await sessions.session(arguments, oracle: true)
-                let words = try strings(arguments, "words")
+                let words = try strings(arguments, "words", nonEmpty: true)
                 let answers = try await session.resolve(words)
                 // Aligned into a column deliberately: the defect this tool is
                 // for is several words answering with the SAME name, and a
@@ -681,12 +681,13 @@ enum PlaytestTools {
                 let role = try role(arguments)
                 let divergence = try divergence(arguments)
                 var savesFrom: URL?
-                if let named = arguments["savesFrom"]?.stringValue {
+                if let named = try optionalString(arguments, "savesFrom") {
                     savesFrom = try await sessions.savesSource(named)
                 }
+                let start = try optionalString(arguments, "start")
                 let session = try await sessions.open(
                     label: label, seed: seed, role: role, divergence: divergence,
-                    savesFrom: savesFrom, start: arguments["start"]?.stringValue)
+                    savesFrom: savesFrom, start: start)
                 let opening = try await session.opening()
                 let coverage = try await session.coverage(limit: queueLimit)
                 var fields: [String: JSONValue] = [
@@ -921,7 +922,7 @@ enum PlaytestTools {
                     text: try await session.recall(
                         from: try integer(arguments, "from"),
                         to: try integer(arguments, "to"),
-                        grep: arguments["grep"]?.stringValue))
+                        grep: try optionalString(arguments, "grep")))
             })
     }
 
@@ -977,7 +978,8 @@ enum PlaytestTools {
             outputSchema: coverageSchema,
             handler: { arguments in
                 let session = try await sessions.session(arguments)
-                let limit = max(1, arguments["limit"]?.intValue ?? queueLimit)
+                let limit = try optionalPositiveInteger(
+                    arguments, "limit", default: queueLimit)
                 let coverage = try await session.coverage(limit: limit)
                 return PlaytestToolResult(
                     text: coverage.rendered(session: session.id),
@@ -1168,7 +1170,7 @@ enum PlaytestTools {
                 let session = try await sessions.session(arguments)
                 let closing = try await session.finish(
                     summary: try string(arguments, "summary"),
-                    leaving: arguments["leaving"]?.stringValue,
+                    leaving: try optionalString(arguments, "leaving"),
                     limit: queueLimit)
                 return PlaytestToolResult(
                     text: closing.message, structured: closing.json)
@@ -1528,14 +1530,15 @@ enum PlaytestTools {
             handler: { arguments in
                 let commands = try strings(arguments, "commands")
                 var savesFrom: URL?
-                if let named = arguments["savesFrom"]?.stringValue {
+                if let named = try optionalString(arguments, "savesFrom") {
                     savesFrom = try await sessions.savesSource(named)
                 }
+                let expect = try optionalString(arguments, "expect")
                 let outcome = try await PlaytestReplay.run(
                     prepared: game,
                     commands: commands,
                     seed: try seed(arguments),
-                    expect: arguments["expect"]?.stringValue,
+                    expect: expect,
                     probe: {
                         do throws(PlaytestError) {
                             return .success(try await sessions.replayProbe())
@@ -1810,9 +1813,35 @@ enum PlaytestTools {
         return value
     }
 
+    /// An optional string argument: absent or `null` returns `nil`; any other
+    /// non-string value throws so wrong-typed fields are never silently dropped.
+    private static func optionalString(
+        _ arguments: PlaytestToolArguments, _ key: String
+    ) throws -> String? {
+        guard let raw = arguments[key], !raw.isNull else { return nil }
+        guard let value = raw.stringValue else {
+            throw PlaytestError(
+                "\(arguments.tool)'s \(key) must be a string; it was given \(raw.text).")
+        }
+        return value
+    }
+
+    /// An optional positive whole-number argument (`>= 1`).
+    private static func optionalPositiveInteger(
+        _ arguments: PlaytestToolArguments, _ key: String, default fallback: Int
+    ) throws -> Int {
+        guard let raw = arguments[key], !raw.isNull else { return fallback }
+        guard let value = raw.intValue, value >= 1 else {
+            throw PlaytestError(
+                "\(arguments.tool)'s \(key) must be a whole number of at least 1; "
+                    + "it was given \(raw.text).")
+        }
+        return value
+    }
+
     /// A required array-of-strings argument.
     private static func strings(
-        _ arguments: PlaytestToolArguments, _ key: String
+        _ arguments: PlaytestToolArguments, _ key: String, nonEmpty: Bool = false
     ) throws -> [String] {
         guard let raw = arguments[key]?.arrayValue else {
             throw PlaytestError(
@@ -1821,6 +1850,10 @@ enum PlaytestTools {
         let values = raw.compactMap(\.stringValue)
         guard values.count == raw.count else {
             throw PlaytestError("\(arguments.tool)'s \(key) must hold strings only.")
+        }
+        if nonEmpty, values.isEmpty {
+            throw PlaytestError(
+                "\(arguments.tool) needs at least one entry in \(key); it was given [].")
         }
         return values
     }
@@ -1843,7 +1876,8 @@ enum PlaytestTools {
         guard let raw = arguments["seed"] else { return 0 }
         guard let value = raw.intValue, value >= 0 else {
             throw PlaytestError(
-                "open's seed must be a whole number of zero or more; it was given \(raw.text).")
+                "\(arguments.tool)'s seed must be a whole number of zero or more; "
+                    + "it was given \(raw.text).")
         }
         return UInt64(value)
     }

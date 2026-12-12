@@ -666,6 +666,11 @@ actor PlaytestSession {
         guard !commands.isEmpty else {
             throw PlaytestError("move needs at least one command; it was given none.")
         }
+        guard commands.count <= PlaytestReplay.commandLimit else {
+            throw PlaytestError(
+                "move accepts at most \(PlaytestReplay.commandLimit) commands per batch; "
+                    + "it was given \(commands.count). Split them into smaller batches.")
+        }
         try refuseTranscriptCommands(in: commands)
         // Asked before the world is fetched: `finished` survives an eviction, so
         // a session whose game ended answers without replaying itself first only
@@ -839,7 +844,7 @@ actor PlaytestSession {
     ///
     /// - Returns: the numbers, off this session's own record.
     func stats() -> PlaytestSignals {
-        ledger.signals()
+        cachedSignals ?? ledger.signals()
     }
 
     // MARK: - Notes
@@ -870,10 +875,11 @@ actor PlaytestSession {
     ///   be opened.
     /// - Returns: the line as it was written, and the frame it went in at.
     func note(_ text: String, suspicious: Bool) async throws -> String {
-        let line = Self.commentLine(text, suspicious: suspicious)
-        guard line.count > 3 else {
+        let body = Self.commentBody(text)
+        guard !body.isEmpty else {
             throw PlaytestError("note needs something to say; it was given \"\(text)\".")
         }
+        let line = suspicious ? "// [suspicious] \(body)" : "// \(body)"
         let world = try await liveWorld()
         try resumeRecordingIfNeeded()
         let index = turns.count + 1
@@ -886,13 +892,8 @@ actor PlaytestSession {
             """
     }
 
-    /// A note as one transcript line, marker and all.
-    ///
-    /// - Parameters:
-    ///   - text: the tester's words.
-    ///   - suspicious: whether to mark it as a hunch.
-    /// - Returns: a line ``TesterInput/isComment(_:)`` accepts.
-    private static func commentLine(_ text: String, suspicious: Bool) -> String {
+    /// Strips newlines and leading comment markers from a note body.
+    private static func commentBody(_ text: String) -> String {
         var body = text.split(whereSeparator: \.isNewline)
             .joined(separator: " ")
             .trimmingCharacters(in: .whitespaces)
@@ -900,7 +901,7 @@ actor PlaytestSession {
             body = String(body.dropFirst(body.hasPrefix("//") ? 2 : 1))
                 .trimmingCharacters(in: .whitespaces)
         }
-        return suspicious ? "// [suspicious] \(body)" : "// \(body)"
+        return body
     }
 
     // MARK: - Stopping
@@ -1131,14 +1132,27 @@ actor PlaytestSession {
             throw PlaytestError(
                 "finish needs a summary — one or two sentences on what you found.")
         }
+        _ = try await liveWorld()
+        try resumeRecordingIfNeeded()
+
+        // Snapshot ledger accounting *before* appending administrative
+        // `[finish]` / `[leaving]` notes, so those notes cannot silently
+        // discharge `lookedAgain` timer/displacement items before they are counted.
+        let items = ledger.queue(limit: limit)
+        let open = ledger.openCount
+        let ledgerRooms = ledger.roomsVisited
+        let signals = ledger.signals()
+        let hint = ledger.frontierHint()
+        let forks = ledger.forks().map {
+            ForkOutcome(id: $0.id, command: $0.command, room: $0.room, taken: $0.taken)
+        }
+        let unknownWords = ledger.unknownWords
+
         _ = try await note("[finish] \(trimmed)", suspicious: false)
         if let leaving, !leaving.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             _ = try await note("[leaving] \(leaving)", suspicious: false)
         }
 
-        let items = ledger.queue(limit: limit)
-        let open = ledger.openCount
-        let ledgerRooms = ledger.roomsVisited
         var message =
             open == 0
             ? "Noted. Nothing was left open when you stopped."
@@ -1149,7 +1163,7 @@ actor PlaytestSession {
         for item in items {
             message += "\n  \(item.rendered)"
         }
-        if let hint = ledger.frontierHint() {
+        if let hint {
             message += "\n\(hint)"
         }
         if leaving == nil && open > 0 {
@@ -1162,11 +1176,9 @@ actor PlaytestSession {
         let closing = Closing(
             open: open,
             items: items,
-            signals: ledger.signals(),
-            hint: ledger.frontierHint(),
-            forks: ledger.forks().map {
-                ForkOutcome(id: $0.id, command: $0.command, room: $0.room, taken: $0.taken)
-            },
+            signals: signals,
+            hint: hint,
+            forks: forks,
             roomsVisited: roomsEverVisited,
             roomsWorked: roomsWorkedEver,
             roomsOnlyInBranches: roomsEverVisited.compactMap {
@@ -1174,7 +1186,7 @@ actor PlaytestSession {
                     ? nil : $0.id
             },
             firedTimers: firedTimersEver,
-            unknownWords: ledger.unknownWords,
+            unknownWords: unknownWords,
             prefixTurns: prefixCount,
             transcript: transcriptURL.path,
             message: message)
@@ -1792,14 +1804,26 @@ actor PlaytestSession {
     ///   is pinned and was left alone. A session that had not booted yet
     ///   answers true, because the registry's question is "are you costing me
     ///   a world?" and the answer is no either way.
+    /// In-flight rehydration task, coalescing concurrent readers on an evicted
+    /// or cold session so `boot()` + replay + `land(in:)` run once atomically
+    /// before `world` becomes visible.
+    private var booting: Task<GameWorld, any Error>?
+
+    /// Signals snapshot captured before `evict()` clears the full ledger.
+    private var cachedSignals: PlaytestSignals?
+
     func evict() -> Bool {
-        guard !pinned else { return false }
+        guard !pinned, booting == nil else { return false }
         guard world != nil else { return true }
+        cachedSignals = ledger.signals()
         recorder?.close()
         recorder = nil
         world = nil
         openingBlock = ""
+        lastOutput = ""
+        lastProse = ""
         ring = []
+        ledger = CoverageLedger(divergence: divergence)
         for index in turns.indices {
             turns[index].block = ""
         }
@@ -1808,10 +1832,29 @@ actor PlaytestSession {
 
     /// The live world, replaying the whole session first when it was evicted.
     ///
+    /// Coalesces concurrent callers onto a single rehydration task and publishes
+    /// `self.world` only after `boot()`, the replay loop, and `land(in:)` finish
+    /// — preventing actor-reentrancy races from exposing mid-replay prefix state
+    /// or interleaving writes into `transcript.txt`.
+    ///
     /// - Throws: ``PlaytestError`` when the transcript can't be opened.
     /// - Returns: the world, booted and caught up.
     private func liveWorld() async throws -> GameWorld {
         if let world { return world }
+        if let booting { return try await booting.value }
+        let task = Task<GameWorld, any Error> {
+            try await self.rehydrate()
+        }
+        booting = task
+        defer { booting = nil }
+        let live = try await task.value
+        self.world = live
+        cachedSignals = nil
+        return live
+    }
+
+    /// Boots a fresh world, replays every recorded turn, and lands a deep start.
+    private func rehydrate() async throws -> GameWorld {
         let first = !everBooted
         let world = try await boot()
         everBooted = true
@@ -1826,10 +1869,23 @@ actor PlaytestSession {
                 [gnusto-mcp] rehydrating session \(id): replaying \(turns.count) \
                 recorded lines at seed \(seed).
                 """)
+        var landed = prefixCount == 0
         for index in turns.indices {
-            guard !finished else { break }
+            if finished {
+                if !landed {
+                    await land(in: world)
+                    landed = true
+                }
+                break
+            }
             turns[index].block = await run(turns[index].line, at: index + 1, in: world)
-            if index + 1 == prefixCount { await land(in: world) }
+            if index + 1 == prefixCount {
+                await land(in: world)
+                landed = true
+            }
+        }
+        if !landed {
+            await land(in: world)
         }
         return world
     }
@@ -1949,7 +2005,8 @@ actor PlaytestSession {
         lastMoves = result.status.moves
         finished = result.isFinished
         pending = await world.awaiting()
-        self.world = world
+        // `self.world` is published by `liveWorld()` only after any replay and
+        // `land(in:)` finish so concurrent callers never observe mid-replay state.
         // The ring is derived state like the ledger, so it is thrown away and
         // refilled by the replay rather than carried across an eviction — every
         // line of the replay goes through `run`, which remembers it. The named
