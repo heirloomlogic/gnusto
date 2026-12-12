@@ -18,8 +18,8 @@
 
 gnusto_die() { echo "gnusto: $*" >&2; exit 2; }
 
-# Generated games can also be named Gnusto and carry an MCP shim. The focus
-# module belongs only to the engine's tooling.
+# An author package carries an MCP shim, while the focus module belongs only
+# to the engine's own tooling.
 gnusto_is_checkout() {
   [ -d "$1/Sources/Gnusto" ] && [ -x "$1/bin/gnusto-mcp" ] \
     && [ -f "$1/bin/lib/playtest-focus.js" ]
@@ -73,19 +73,8 @@ gnusto_find_repo() {
     return
   fi
 
-  # The ordinary case: a git dependency, which SwiftPM resolves into
-  # .build/checkouts under the URL's last path component. The glob rather than a
-  # literal "Gnusto" because that name is the URL's spelling, not a guarantee.
-  for candidate in "$pkg"/.build/checkouts/*; do
-    if gnusto_is_checkout "$candidate"; then
-      (cd "$candidate" && pwd -P)
-      return
-    fi
-  done
-
-  # A path dependency is used in place and produces no checkout at all, so the
-  # probe above finds nothing. Read the path out of the manifest instead: the
-  # dependency is one line, written by bin/new-game, and reading it costs nothing.
+  # An explicit local path dependency in Package.swift wins over any stale
+  # .build/checkouts/* left behind from an earlier URL dependency.
   candidate="$(gnusto_dependency_path "$pkg/Package.swift")" || candidate=""
   if [ -n "$candidate" ]; then
     case "$candidate" in
@@ -97,6 +86,16 @@ gnusto_find_repo() {
       return
     fi
   fi
+
+  # The ordinary case: a git dependency, which SwiftPM resolves into
+  # .build/checkouts under the URL's last path component. The glob rather than a
+  # literal "Gnusto" because that name is the URL's spelling, not a guarantee.
+  for candidate in "$pkg"/.build/checkouts/*; do
+    if gnusto_is_checkout "$candidate"; then
+      (cd "$candidate" && pwd -P)
+      return
+    fi
+  done
 
   gnusto_die "no Gnusto checkout found. Run \`swift build\` first — Gnusto's tools live in its own checkout, and this package only holds shims that call them. Set GNUSTO_REPO to override."
 }

@@ -159,6 +159,7 @@ set -euo pipefail
 # lives, which is exactly wrong for the bin/lib lookup further down (#368
 # follow-up — a reviewer reproduced it by cd-ing into Sources/ first).
 script_dir="$(cd "$(dirname "$0")" && pwd)"
+self="$script_dir/$(basename "$0")"
 
 # The shim preserves the caller's directory separately from the game package.
 # Relative arguments belong to the caller, even when the game is elsewhere.
@@ -186,7 +187,7 @@ die() { echo "playtest-replay: $*" >&2; exit 2; }
 
 # Prints the comment block at the top of this file as the usage text, stopping
 # at the first non-comment line, so adding a flag above documents it here too.
-usage() { sed -n '2,${/^#/!q; s/^# \{0,1\}//; p;}' "$0"; }
+usage() { sed -n '2,${/^#/!q; s/^# \{0,1\}//; p;}' "$self"; }
 
 # A value flag typed last has nothing after it, and one given '' has nothing in
 # it. Checked before the `shift 2` that would otherwise fail under `set -e` and end

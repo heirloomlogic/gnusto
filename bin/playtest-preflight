@@ -295,9 +295,12 @@ async function checkGame(game, mcpEntry, enabled) {
       await server.callTool('finish', { session: sessionId, summary: 'preflight staleness check' })
     }
 
-    // Read the fields off disk rather than off the reply: the file is what the
-    // collator globs, so the file existing is the thing worth proving.
-    const closingFile = findFile(path.join(SCRATCH, label), 'closing.json')
+    // Read the fields off disk for the exact session opened above, rather than
+    // globbing any stale closing.json left under the label.
+    const exactClosing = sessionId ? path.join(SCRATCH, sessionId, 'closing.json') : null
+    const closingFile = exactClosing && exists(exactClosing)
+      ? exactClosing
+      : findFile(path.join(SCRATCH, label), 'closing.json')
     const closing = closingFile ? readJSON(closingFile, {}) : null
     const missingFields = closing ? CLOSING_FIELDS.filter((f) => !(f in closing)) : CLOSING_FIELDS
     add('closing.json', !!closing && missingFields.length === 0,
@@ -327,7 +330,13 @@ async function checkGame(game, mcpEntry, enabled) {
     const before = new Set(probeDirsIn(REPLAY_TREE))
     const replayed = await server.callTool('replay', { commands: ['look'] })
     const replayText = textOf(replayed)
-    replayProbe = probeDirsIn(REPLAY_TREE).find((d) => !before.has(d)) || null
+    const replayPayload = payloadOf(replayed)
+    const exactReplayProbe = replayPayload?.transcriptPath
+      ? path.dirname(replayPayload.transcriptPath)
+      : null
+    replayProbe = (exactReplayProbe && exists(exactReplayProbe) ? exactReplayProbe : null)
+      || probeDirsIn(REPLAY_TREE).find((d) => !before.has(d))
+      || null
     add('replay', !!replayProbe && /lines=/.test(replayText),
       replayProbe ? (replayText.split('\n')[0] || '').slice(0, 60) : 'wrote no probe directory',
       replayProbe ? null : 'server predates the replay tool — restart the session')
@@ -753,7 +762,7 @@ async function main() {
     usageExamples().forEach((line) => console.log(line))
     process.exit(0)
   }
-  const unknownFlags = argv.filter((a) => a.startsWith('--') && !KNOWN_FLAGS.includes(a))
+  const unknownFlags = argv.filter((a) => a.startsWith('-') && !KNOWN_FLAGS.includes(a))
   if (unknownFlags.length) {
     console.error(`playtest-preflight: unknown flag ${unknownFlags.join(', ')}`)
     console.error(USAGE)
@@ -761,12 +770,20 @@ async function main() {
   }
   const headless = argv.includes('--headless')
   const all = argv.includes('--all')
-  const words = argv.filter((a) => !a.startsWith('--')).join(' ')
+  if (headless && all) {
+    console.error('playtest-preflight: --all and --headless cannot be combined')
+    process.exit(2)
+  }
+  const words = argv.filter((a) => !a.startsWith('-')).join(' ')
 
   let games
   if (all) {
     const cfg = readJSON('.mcp.json', { mcpServers: {} })
     games = Object.values(cfg.mcpServers || {}).flatMap((s) => s.args || [])
+    if (!games.length) {
+      console.error('playtest-preflight: --all found no games configured in .mcp.json')
+      process.exit(2)
+    }
   } else {
     if (!words) {
       console.error(USAGE)

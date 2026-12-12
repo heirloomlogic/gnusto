@@ -490,11 +490,12 @@ function main() {
     '--from-commands', '--from-session', '--upto', '--budget',
     '--seed', '--derived-from', '--type-name',
   ])
+  const BOOLEAN_FLAGS = new Set(['--force'])
   const flags = new Map()
   const positional = []
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i]
-    if (!a.startsWith('--')) { positional.push(a); continue }
+    if (!a.startsWith('-')) { positional.push(a); continue }
     const eq = a.indexOf('=')
     const key = eq > 0 ? a.slice(0, eq) : a
     const inline = eq > 0 ? a.slice(eq + 1) : undefined
@@ -505,8 +506,15 @@ function main() {
         process.exit(2)
       }
       flags.set(key, value)
+    } else if (BOOLEAN_FLAGS.has(key)) {
+      if (inline !== undefined) {
+        console.error(`playtest-routes: ${key} does not take a value`)
+        process.exit(2)
+      }
+      flags.set(key, true)
     } else {
-      flags.set(key, inline ?? '')
+      console.error(`playtest-routes: unknown flag ${key}`)
+      process.exit(2)
     }
   }
   const typeName = flags.get('--type-name')
@@ -524,6 +532,7 @@ function main() {
   // them under (`PreparedGame.typeName`). For this package's games that is the
   // product name; a downstream package whose product and type differ says so with
   // `--type-name`.
+  if (typeName !== undefined) checkName(typeName)
   const gameKey = typeName || game
   const dir = routesDir(gameKey)
 
@@ -531,19 +540,8 @@ function main() {
   const derivedFrom = flags.get('--derived-from')
   const force = flags.has('--force')
 
-  // The seed defaults to the one this game's other routes were recorded under
-  // (`seedFor`), because `open` refuses a session whose seed is not the route's: a
-  // second route cut at a different seed could never be handed out beside the first.
-  // A game with no routes yet gets 0, and `--seed` is how the first one picks
-  // something else. `--seed` wins when there is one; the parser above has already
-  // refused an empty one, which `Number('')` would otherwise read as 0 and so pin a
-  // different round than the one the tester meant.
-  //
-  // Read once for both writing verbs. `cut` and `distill` produce the same artifact
-  // and a route whose seed each picked by its own rule would be one `open` refuses
-  // depending on which command made it.
   function resolveSeed() {
-    const raw = seedFlag !== undefined ? Number(seedFlag) : focus.seedFor(game)
+    const raw = seedFlag !== undefined ? Number(seedFlag) : focus.seedFor(gameKey)
     if (!Number.isInteger(raw) || raw < 0) {
       console.error('playtest-routes: --seed must be a whole number of zero or more,'
         + ` got "${seedFlag}"`)
@@ -633,6 +631,11 @@ function main() {
     const [name] = rest
     if (!name) usage()
     checkName(name)
+    if (!force && fs.existsSync(path.join(dir, `${name}.json`))) {
+      console.error(`playtest-routes: ${dir}/${name}.json already exists —`
+        + ' pass --force to replace it.')
+      process.exit(2)
+    }
     // **A session directory, and never a command file.** `cut` is where a hand-written
     // list belongs; the only thing `distill` will take is a session and a line into
     // it. That is not an ergonomic choice — the moment a caller can hand over a list

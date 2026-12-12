@@ -86,6 +86,17 @@ fi
 printf '%s' "$game" | grep -qE '^[A-Za-z][A-Za-z0-9]*$' \
   || die "'$game' is not a valid game name: a letter first, then letters and digits only"
 
+lower_game="$(printf '%s' "$game" | tr '[:upper:]' '[:lower:]')"
+lower_dest="$(basename "$destination" | tr '[:upper:]' '[:lower:]')"
+case "$lower_game" in
+  gnusto|gnustoterminal)
+    die "'$game' is reserved for the Gnusto engine/frontend package identity; choose another game name" ;;
+esac
+case "$lower_dest" in
+  gnusto|gnustoterminal)
+    die "destination directory '$(basename "$destination")' collides with the reserved '$lower_dest' package identity; choose another directory name" ;;
+esac
+
 if [ -e "$destination" ]; then
   [ -d "$destination" ] || die "'$destination' exists and is not a directory"
   if [ -n "$(ls -A "$destination" 2>/dev/null)" ]; then
@@ -155,7 +166,7 @@ else
   # .github/workflows/test.yml supplies, and it is also the better question
   # on a branch that isn't a descendant of the release tag, where `describe`
   # would answer wrong instead of just failing.
-  version="$(git tag --sort=-v:refname | head -1)"
+  version="$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=versionsort.suffix GIT_CONFIG_VALUE_0=- git tag --sort=-v:refname | head -1)"
   [ -n "$version" ] || die "no git tag found to pin against; pass --dep-path instead"
   if ! released_manifest="$(git show "$version:Package.swift" 2>/dev/null)" \
       || ! printf '%s' "$released_manifest" | declares_playtest_trait; then
@@ -208,7 +219,10 @@ destination="$(cd "$destination" && pwd)"
 # have to walk the tree it is throwing away. Both BSD tar (macOS) and GNU tar
 # (Linux/CI) accept -C and --exclude, and both preserve the executable bits the
 # shims need.
-tar -c -f - -C bin/templates --exclude .build --exclude .build-launchers --exclude Package.resolved . \
+tar -c -f - -C bin/templates \
+  --exclude .git --exclude .build --exclude .build-launchers \
+  --exclude .context --exclude .swiftpm --exclude .dev-tooling \
+  --exclude dist --exclude .DS_Store --exclude Package.resolved . \
   | tar -x -f - -C "$destination"
 
 lower="$(echo "$game" | tr '[:upper:]' '[:lower:]')"
