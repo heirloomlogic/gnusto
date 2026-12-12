@@ -1941,8 +1941,11 @@ struct Fulminate: Game {
             // fuse fired in answered the noun there and nowhere else, which is
             // the same defect one room over. It is `scenery`, so no listing
             // changes as it goes. (#334)
-            if blastDust.isRevealed, !blastDust.isIn(player.location) {
-                blastDust.move(to: player.location)
+            if blastDust.isRevealed {
+                let dustRoom = playerIsOutBack ? frontHall : player.location
+                if !blastDust.isIn(dustRoom) {
+                    blastDust.move(to: dustRoom)
+                }
             }
         }
 

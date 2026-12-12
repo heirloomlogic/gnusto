@@ -438,31 +438,20 @@ struct Lighthouse: Game {
             try reply("Oil and flame go in together. Light the beacon with the can in hand.")
         }
         oilCan.before(.pour, .empty) {
+            guard command.directObject == oilCan else { return }
             guard command.indirectObject == nil else {
                 try refuse("That oil has one place to go tonight.")
             }
             try refuse("Not on the floor. That oil has one place to go tonight.")
         }
         oilLamp.before(.burn) {
+            guard command.directObject == oilLamp else { return }
+            if oilLamp.isLit {
+                try reply("It is already burning.")
+            }
             try reply("That is what it is for. Light it.")
         }
-        tower.beacon.before(.burn) {
-            try reply("That is the whole idea. Light it.")
-        }
-        jetty.before(.swim, .dive) {
-            try refuse(
-                """
-                The sea is right there and it is coming to you. Going to meet it
-                would only save it the trip.
-                """)
-        }
-
-        // The winning move, and a cross-bundle seam: lighting the beacon (a
-        // Tower item) depends on the oil found down here, so the host owns it.
-        // The refusal names your hands rather than the storeroom, because the
-        // gate is "the can is held" — a player standing over a can they set down
-        // needs to be told to pick it up, not sent downstairs for it.
-        tower.beacon.before(.turnOn) {
+        let lightTheBeacon: @Sendable () throws -> Never = {
             try require(
                 oilCan.isHeld,
                 else: """
@@ -481,6 +470,31 @@ struct Lighthouse: Game {
                 another, farther out. The keeper could name them both.
                 """)
             try end(won: true)
+        }
+        tower.beacon.before(.burn) {
+            guard command.directObject == tower.beacon else { return }
+            if command.verbPhrase == "light",
+                command.indirectObject == oilLamp || command.indirectObject == oilCan
+            {
+                try lightTheBeacon()
+            }
+            try reply("That is the whole idea. Light it.")
+        }
+        jetty.before(.swim, .dive) {
+            try refuse(
+                """
+                The sea is right there and it is coming to you. Going to meet it
+                would only save it the trip.
+                """)
+        }
+
+        // The winning move, and a cross-bundle seam: lighting the beacon (a
+        // Tower item) depends on the oil found down here, so the host owns it.
+        // The refusal names your hands rather than the storeroom, because the
+        // gate is "the can is held" — a player standing over a can they set down
+        // needs to be told to pick it up, not sent downstairs for it.
+        tower.beacon.before(.turnOn) {
+            try lightTheBeacon()
         }
 
         // Scoring: reaching the storeroom pays five points, once.

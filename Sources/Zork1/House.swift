@@ -439,6 +439,7 @@ struct ZorkHouse: GameContent {
             try reply(Prose.bottleEmptied)
         }
         bottle.before(.fill) {
+            try require(bottle.isOpen, else: Prose.bottleNeedsToBeOpen)
             guard !bottle.holds(water) else { try reply(Prose.bottleAlreadyFull) }
             try require(player.location[default: .waterSource], else: Prose.noWaterSource)
             water.move(inside: bottle)

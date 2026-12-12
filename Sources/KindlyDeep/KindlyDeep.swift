@@ -1225,6 +1225,7 @@ struct KindlyDeep: Game {
         // the workings; each one resets the clock (§9). Opening it is the same
         // act by another name: there is nothing in a canteen but the drink.
         canteen.before(.drink, .open) {
+            guard command.directObject == canteen else { return }
             try takeASwallow()
         }
         canteen.before(.close) {

@@ -255,7 +255,7 @@ extension DungeonEndgame {
                         northward: northward,
                         face: state.face(at: side),
                         open: state.openFace(at: side) != nil,
-                        intact: state.mirrorIntact && state.farMirrorIntact))
+                        intact: state.glassIsIntact(at: side)))
                     """
             }
         }
@@ -364,7 +364,7 @@ extension DungeonEndgame {
             northward: side == 180,
             face: state.face(at: side),
             open: state.openFace(at: side) != nil,
-            intact: state.mirrorIntact && state.farMirrorIntact)
+            intact: state.glassIsIntact(at: side))
     }
 
     /// Which way along the hallway a direction takes the walker, and whether it

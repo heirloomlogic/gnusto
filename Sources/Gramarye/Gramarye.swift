@@ -321,6 +321,9 @@ struct Gramarye: Game {
         // Memorized — learned from the spellbook, spent on the casting.
         magic.spell(.unbar, cost: .prepared(book: spellbook, learnVia: .learnUnbar)) {
             try require(
+                player.location == study || player.location == gallery,
+                else: "There is no warded door here to unbar.")
+            try require(
                 !wardedDoor.isOpen,
                 else: "The warded door already stands open; it needs nothing further from you.")
             wardedDoor.isOpen = true

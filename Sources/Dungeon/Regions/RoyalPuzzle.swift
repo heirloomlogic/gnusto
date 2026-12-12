@@ -766,9 +766,13 @@ extension DungeonRoyalPuzzle {
             card.before(.read) { try reply(Prose.goldCardText) }
         }
 
-        // Keeps `cardSquare` in step with a take or a drop. A step or a push
-        // moves no card, so `settle` needs none of this.
+        // Keeps `cardSquare` in step with a take, drop, or container transfer.
+        // Skip the 64-cell JSON decode on turns that cannot move the card.
         puzzle.afterEachTurn {
+            guard
+                command.intent == .take || command.intent == .drop
+                    || command.intent == .putIn || command.intent == .putOn
+            else { return }
             var state = grid
             let onTheFloor = goldCard.isIn(puzzle)
             if state.cardSquare != nil, !cardIsInTheGrid {

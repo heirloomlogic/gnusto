@@ -559,6 +559,7 @@ struct DungeonHouse: GameContent {
             try reply(Prose.bottleEmptied)
         }
         bottle.before(.fill) {
+            try require(bottle.isOpen, else: Prose.bottleNeedsToBeOpen)
             guard !bottle.holds(water) else { try reply(Prose.bottleAlreadyFull) }
             // The mainframe marks its watery rooms with the `RGWATER` global.
             // There were none of them until the dam milestone, which is why

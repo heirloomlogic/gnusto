@@ -842,7 +842,10 @@ struct DungeonRiver: GameContent {
         // Letting the air back out: on dry land, and not while sitting in it.
         magicBoat.before(.deflate) {
             try require(player.vehicle != magicBoat, else: Prose.deflateWhileAboard)
-            try require(!magicBoat.isHeld, else: Prose.deflateNotOnGround)
+            try require(magicBoat.isIn(player.location), else: Prose.deflateNotOnGround)
+            for item in magicBoat.contents where item != tanLabel {
+                item.move(to: player.location)
+            }
             magicBoat.replace(with: pileOfPlastic)
             try reply(Prose.boatDeflates)
         }

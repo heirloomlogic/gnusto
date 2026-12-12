@@ -502,11 +502,11 @@ struct ZorkTemple: GameContent {
             if candles.isLit, command.indirectObject == torch {
                 try reply(Prose.candlesAlreadyLighted)
             }
+            guard !candles.isLit else { try reply(Prose.candlesAlreadyLit) }
             let flame = command.indirectObject ?? burningMatch
             try require(
                 flame == burningMatch && player.inventory.contains(burningMatch),
                 else: Prose.candlesNeedFlame)
-            guard !candles.isLit else { try reply(Prose.candlesAlreadyLit) }
             candles.isLit = true
             startCandleFuses()
             if player.location == entranceToHades && exorcismStage == 1 && candles.isHeld {

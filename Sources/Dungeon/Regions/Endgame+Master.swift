@@ -64,7 +64,9 @@ extension DungeonEndgame {
         // every location rule and the Riddle Room's door is listening for its
         // own word one scope down.
         world.before(.answer) {
-            guard let topic = command.topic, currentQuestion >= 0 else { return }
+            guard player.location == dungeonEntrance,
+                let topic = command.topic, currentQuestion >= 0
+            else { return }
             try answerTheQuestion(with: topic)
         }
     }
@@ -288,7 +290,7 @@ extension DungeonEndgame {
             bronzeDoor.vanish()
         }
 
-        guard riding else {
+        guard riding, dialSetting != departing else {
             try reply(player.location == parapet ? Prose.carouselTurns : Prose.carouselTurnsUnseen)
         }
 
@@ -381,7 +383,8 @@ extension DungeonEndgame {
         // scope, so `dungeon master, cut staff` bound its object and reached the
         // `die` rule from West of House on turn one. (#332)
         dungeonMaster.before(
-            .attack, .smash, .cut, .stay, .follow, .go, .greet, .give, .lookIn
+            .attack, .smash, .cut, .stay, .follow, .go, .greet, .give, .lookIn,
+            .setTo, .turn, .push, .turnOn
         ) {
             try require(masterCanBeAddressed, else: Prose.masterIsNotHere)
         }

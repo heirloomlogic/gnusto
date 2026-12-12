@@ -8,7 +8,11 @@ import GnustoTestSupport
 import Testing
 
 @testable import CloakOfDarkness
+@testable import Dungeon
+@testable import Fulminate
 @testable import Gnusto
+@testable import Gramarye
+@testable import Lighthouse
 
 /// Regression tests for security, correctness, parser, plugin, playtest, and
 /// demo-game defects uncovered and fixed during the full-codebase audit.
@@ -398,6 +402,50 @@ struct AuditRegressionTests {
         }
         #expect(stockFragment(of: liveLine).isEmpty)
         expectNoStockRefusal("Ordinary game prose.", [liveLine])
+    }
+
+    // MARK: - Demo Game Regressions
+
+    @Test("Lighthouse accepts `light beacon with oil lamp` to win")
+    func lighthouseLightBeaconWithLamp() async throws {
+        let transcript = try await play(
+            Lighthouse(),
+            [
+                "north",
+                "take key",
+                "unlock door with key",
+                "open door",
+                "east",
+                "open chest",
+                "take lamp",
+                "take can",
+                "light lamp",
+                "west",
+                "up",
+                "light beacon with lamp",
+            ],
+            seed: 0)
+        #expect(transcript.contains("comes up roaring"))
+    }
+
+    @Test("Gramarye requires being in study or gallery to cast unbar")
+    func gramaryeUnbarRequiresStudyOrGallery() async throws {
+        let transcript = try await play(
+            Gramarye(),
+            [
+                "take spellbook",
+                "cast glow",
+                "take passwall scroll",
+                "memorize unbar",
+                "cast unbar",
+                "west",
+                "cast passwall",
+                "north",
+                "memorize unbar",
+                "cast unbar",
+            ],
+            seed: 0)
+        #expect(transcript.contains("There is no warded door here to unbar."))
     }
 }
 

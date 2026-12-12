@@ -870,7 +870,9 @@ struct DungeonAlice: GameContent {
                 item.move(to: dingyCloset)
             }
             say(Prose.robotLiftsTheCage)
-            arrive(at: dingyCloset)
+            if player.location == cage {
+                arrive(at: dingyCloset)
+            }
             try handled()
         }
 
