@@ -417,11 +417,15 @@ struct Zork1: Game {
             dam.gatesOpen.toggle()
             if dam.gatesOpen {
                 stopFuse("damRefill")
-                startFuse("damDrain", after: 8)
+                if !dam.reservoirDrained {
+                    startFuse("damDrain", after: 8)
+                }
                 try reply(Prose.gatesOpen)
             } else {
                 stopFuse("damDrain")
-                startFuse("damRefill", after: 8)
+                if dam.reservoirDrained {
+                    startFuse("damRefill", after: 8)
+                }
                 try reply(Prose.gatesClose)
             }
         }
@@ -634,7 +638,7 @@ struct Zork1: Game {
         // — only ``odysseus`` does that; see ``ZorkMaze``.)
         maze.cyclops.before(.give) {
             guard let offered = command.directObject else { return }
-            guard !maze.cyclopsSubdued else { try reply(Prose.cyclopsAlreadyGone) }
+            guard !maze.cyclopsSubdued else { try reply(Prose.cyclopsSleepingExamine) }
             if offered == house.lunch {
                 house.lunch.vanish()
                 maze.cyclopsThirsty = true
@@ -645,7 +649,7 @@ struct Zork1: Game {
                 try reply(Prose.cyclopsEatsLunch)
             }
             let givingWater =
-                offered == house.water
+                (offered == house.water && house.bottle.isOpen && house.bottle.holds(house.water))
                 || (offered == house.bottle && house.bottle.isOpen && house.bottle.holds(house.water))
             if givingWater {
                 guard maze.cyclopsThirsty else { try reply(Prose.cyclopsNotThirsty) }

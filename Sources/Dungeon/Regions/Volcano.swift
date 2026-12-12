@@ -739,14 +739,21 @@ struct DungeonVolcano: GameContent {
         // `VLGIN`. Ten turns after the balloon drifts off a ledge unmanned, and
         // then once a turn until the player is somewhere he can be met.
         fuse("gnomeArrives", after: 10) {
-            // He has nothing left to sell once the chimney is open, and nothing
-            // to say at all once he has been handed the brick.
-            guard !gnomeDismissed, !gnomeDoorOpen else { return }
+            // He has nothing left to sell once the chimney is open, nothing
+            // to say once handed the brick, and should not re-arrive if already
+            // standing on a ledge.
+            guard !gnomeDismissed, !gnomeDoorOpen, gnome.location == nil else { return }
             let here = player.location
             guard ledgeLandings.contains(where: { $0.ledge == here }) else {
-                startFuse("gnomeArrives", after: 1)
+                // Only keep polling while the player is still inside the
+                // volcano complex (e.g. ducked into Dusty Room / Library); stop
+                // if they escaped or were resurrected outside.
+                if insideTheVolcano.contains(here) {
+                    startFuse("gnomeArrives", after: 1)
+                }
                 return
             }
+            guard player.vehicle != balloon, !balloon.isIn(here) else { return }
             gnome.move(to: here)
             say(Prose.gnomeArrives)
         }
@@ -1233,6 +1240,13 @@ extension DungeonVolcano {
     fileprivate func wideLedgeComesDown() throws {
         $wideLedgeWrecked.trips()
         guard player.location == wideLedge else {
+            if balloon.isIn(wideLedge) {
+                if balloonTied || !bagInflated {
+                    wreckTheBalloon()
+                } else {
+                    balloon.move(to: volcanoNearWideLedge)
+                }
+            }
             say(Prose.ledgeCollapsesElsewhere, from: insideTheVolcano)
             return
         }
@@ -1241,6 +1255,8 @@ extension DungeonVolcano {
         }
         guard balloonTied else {
             say(Prose.ledgeCollapsesNoLanding)
+            balloon.move(to: volcanoNearWideLedge)
+            describeSurroundings()
             return
         }
         wreckTheBalloon()

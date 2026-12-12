@@ -521,6 +521,9 @@ struct ZorkRiver: GameContent {
         magicBoat.before(.deflate) {
             try require(player.vehicle != magicBoat, else: Prose.deflateWhileAboard)
             try require(magicBoat.isIn(player.location), else: Prose.deflateNotOnGround)
+            for item in magicBoat.contents where item != tanLabel {
+                item.move(to: player.location)
+            }
             magicBoat.replace(with: pileOfPlastic)
             try reply(Prose.boatDeflates)
         }

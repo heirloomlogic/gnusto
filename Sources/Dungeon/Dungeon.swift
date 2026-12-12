@@ -1258,9 +1258,11 @@ struct Dungeon: Game {
         }
 
         volcano.gnome.before(.give, .throwAt) {
+            guard command.indirectObject?.id == volcano.gnome.id else { return }
             guard let offered = command.directObject else {
                 try reply(Prose.gnomeIsNervous)
             }
+            guard offered.isHeld else { try refuse(gameText.notHolding()) }
             guard offered != house.brick else { try volcano.gnomeRefusesTheCharge(offered) }
             try volcano.offerTheGnome(offered)
         }

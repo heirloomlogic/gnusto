@@ -302,7 +302,8 @@ extension Dungeon {
             guard thief.thief.isIn(maze.treasureRoom),
                 player.location != maze.treasureRoom
             else { return }
-            for loot in thief.thief.inventory where loot != thief.stiletto {
+            for loot in thief.thief.inventory
+            where loot != thief.stiletto && loot != thief.thiefBag {
                 loot.move(to: maze.treasureRoom)
             }
         }
