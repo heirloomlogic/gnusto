@@ -32,9 +32,13 @@ public struct VerbMacro: DeclarationMacro {
         // abbreviation. See `SyntaxRule.displayVerb`.
         var displayVerb: String?
         if let index = arguments.firstIndex(where: { $0.label?.text == "displayVerb" }) {
-            displayVerb = try stringLiteral(
+            let value = try stringLiteral(
                 from: arguments.remove(at: index).expression,
                 orThrow: "the display verb must be a non-empty plain string literal.")
+            guard !value.allSatisfy(\.isWhitespace) else {
+                throw error("the display verb must be a non-empty plain string literal.")
+            }
+            displayVerb = value
         }
         let patterns = try arguments.map { try pattern(from: $0.expression) }
         // A bare `#verb("sing")` is a one-word verb: the pattern is the name.
@@ -136,14 +140,30 @@ public struct VerbMacro: DeclarationMacro {
     private static func requireIntentExtension(
         _ context: some MacroExpansionContext
     ) throws {
+        // Walk past enclosing `#if ... #endif` blocks to the enclosing
+        // declaration, and accept both `extension Intent` and qualified
+        // `extension Gnusto.Intent`.
+        let enclosing = context.lexicalContext.first {
+            !$0.is(IfConfigDeclSyntax.self) && !$0.is(IfConfigClauseSyntax.self)
+        }
         guard
-            let extensionDecl = context.lexicalContext.first?.as(ExtensionDeclSyntax.self),
-            extensionDecl.extendedType.trimmedDescription == "Intent"
+            let extensionDecl = enclosing?.as(ExtensionDeclSyntax.self),
+            isIntentType(extensionDecl.extendedType)
         else {
             throw error(
                 "#verb must appear inside 'extension Intent { … }' — that is what "
                     + "makes the leading-dot spelling (.ring) work at rule sites.")
         }
+    }
+
+    private static func isIntentType(_ type: TypeSyntax) -> Bool {
+        if let identifier = type.as(IdentifierTypeSyntax.self) {
+            return identifier.name.text == "Intent"
+        }
+        if let member = type.as(MemberTypeSyntax.self) {
+            return member.name.text == "Intent"
+        }
+        return false
     }
 
     /// A plain string literal's value, or the given complaint. The three

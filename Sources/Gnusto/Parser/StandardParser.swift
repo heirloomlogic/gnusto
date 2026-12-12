@@ -261,6 +261,16 @@ struct StandardParser {
     /// decision, not only a parser one.
     static let tokenLimit = 100
 
+    /// Maximum raw input UTF-8 byte length the tokenizer will scan. Bounds
+    /// allocation before `tokenize` splits or lowercases untrusted input, and
+    /// prevents single multi-megabyte tokens from slipping past `tokenLimit`
+    /// into `Topic`, `lastCommand`, undo snapshots, or save files.
+    static let inputByteLimit = 8_192
+
+    /// Sentinel token array returned when raw input exceeds `inputByteLimit`
+    /// or `tokenLimit`, so `parse(tokens:)` rejects it with `.unmatchedSyntax`.
+    private static let oversizedTokens = Array(repeating: "", count: tokenLimit + 1)
+
     func parse(_ input: String, scope: Scope) -> Result<ParsedCommand, ParseError> {
         parse(tokens: tokenize(input), rawInput: input, scope: scope)
     }
@@ -321,6 +331,10 @@ struct StandardParser {
                     return .failure(.notInScope)
                 }
                 return order(rest, to: addressee, address: address, scope: scope, rawInput: rawInput)
+            }
+            if case .failure(.ambiguous(let names, _, _)) = addressed {
+                return .failure(
+                    .ambiguous(names: names, prefix: [], suffix: Array(tokens[comma...])))
             }
             // `her, hello` addressed to a word bound to nobody, or bound to
             // somebody a room away. It is an address either way — the pronoun
@@ -450,6 +464,13 @@ struct StandardParser {
             case .command(let parsed):
                 return .success(parsed)
             case .nearMiss(let error):
+                // An explicit row (e.g. `put <object> on <second>`) already
+                // found an ambiguous direct object on the line as typed; do
+                // not let an implied-particle reading (`put <object> down`)
+                // silently splice its particle into the clarification suffix.
+                if case .ambiguous = lastResort, case .ambiguous = error {
+                    continue
+                }
                 failure = failure ?? error
             case .lastResort(let error):
                 lastResort = lastResort ?? error
@@ -839,7 +860,17 @@ struct StandardParser {
             }
         }
         var indirectID: EntityID?
-        if let phrase = indirectPhrase {
+        if let rawPhrase = indirectPhrase {
+            // Strip stray commas at the boundary of the indirect slot (e.g.
+            // `put lamp in , box`) so they neither leak as `.unknownWord(",")`
+            // nor trigger a false `.multipleNotAllowed` on a single object.
+            var slice = rawPhrase[...]
+            while slice.first == "," { slice = slice.dropFirst() }
+            while slice.last == "," { slice = slice.dropLast() }
+            guard !slice.isEmpty else {
+                return .nearMiss(.notInScope)
+            }
+            let phrase = Array(slice)
             // `put the coin in all`, and `put the coin in all but the sack`
             // with it: a keyword names a group either way, and only the direct
             // slot is several.
@@ -855,11 +886,13 @@ struct StandardParser {
                 // Second pass, the same way the direct slot's is: a name that
                 // has "and" among its own words resolved above and never got
                 // here.
-                guard listSegments(of: phrase[...]) == nil else {
+                if let segments = listSegments(of: phrase[...]), segments.count > 1 {
                     return .nearMiss(.multipleNotAllowed)
                 }
                 return .nearMiss(
-                    positioned(error, tokens: tokens, phrase: phrase, at: indirectStart))
+                    positioned(
+                        error, tokens: tokens, phrase: phrase,
+                        at: indirectStart + slice.startIndex))
             }
         }
 
@@ -1314,6 +1347,9 @@ struct StandardParser {
     /// The rest are dropped in ``parse(tokens:rawInput:scope:)``, once that
     /// reading has had its turn.
     func tokenize(_ input: String) -> [String] {
+        guard input.utf8.count <= Self.inputByteLimit else {
+            return Self.oversizedTokens
+        }
         var tokens: [String] = []
         for (index, segment)
             in input
@@ -1321,10 +1357,27 @@ struct StandardParser {
             .enumerated()
         {
             if index > 0 { tokens.append(",") }
-            tokens += Vocabulary.words(in: String(segment))
-                .filter { !vocabulary.noiseWords.contains($0) }
+            for word in Vocabulary.words(in: String(segment))
+            where !vocabulary.noiseWords.contains(word) {
+                tokens.append(word)
+                if tokens.count > Self.tokenLimit {
+                    return Self.oversizedTokens
+                }
+            }
+            if tokens.count > Self.tokenLimit {
+                return Self.oversizedTokens
+            }
         }
         return tokens
+    }
+
+    private func isTrailingCommand(_ slice: ArraySlice<String>, error: ParseError) -> Bool {
+        guard case .notInScope = error,
+            let first = slice.first,
+            isSyntaxWord(first),
+            !isKnownNounPhrase(Array(slice))
+        else { return false }
+        return true
     }
 
     /// Resolves the direct slot: one thing, or several the player listed.
@@ -1351,10 +1404,10 @@ struct StandardParser {
     ) -> Result<[EntityID], ParseError> {
         let groups = phrase.split(separator: ",")
         guard !groups.isEmpty else {
-            // Nothing but separators names nothing. Hand the phrase over
-            // whole and let the ordinary answer say so.
-            return resolveGroup(
-                phrase[...], at: start, in: tokens, scope: scope, distant: distant)
+            // Nothing but separators (e.g. `take , from box`) names nothing;
+            // never forward `","` into `matches` where it would report
+            // `.unknownWord(",")`.
+            return .failure(.notInScope)
         }
 
         var ids: [EntityID] = []
@@ -1426,12 +1479,7 @@ struct StandardParser {
                 // A resolved list member followed by a fresh command is not a
                 // second noun: `take cloak and go east` is one malformed
                 // sentence, rather than a thing the player cannot see.
-                if !ids.isEmpty,
-                    case .notInScope = error,
-                    let first = piece.first,
-                    isSyntaxWord(first),
-                    !isKnownNounPhrase(Array(piece))
-                {
+                if !ids.isEmpty, isTrailingCommand(piece, error: error) {
                     return .failure(.unmatchedSyntax)
                 }
                 // `piece.startIndex` is its offset within the slot's phrase,
@@ -1691,7 +1739,8 @@ struct StandardParser {
     /// Whether the complete phrase names any item in the game's lexicon,
     /// regardless of whether the item is currently in scope.
     private func isKnownNounPhrase(_ tokens: [String]) -> Bool {
-        vocabulary.itemLexicons.values.contains { $0.matches(tokens) }
+        guard let last = tokens.last, vocabulary.itemNouns.contains(last) else { return false }
+        return vocabulary.itemLexicons.values.contains { $0.matches(tokens) }
     }
 
     /// How many leading words ``resolveNoun(_:in:alsoConsidering:)`` drops as

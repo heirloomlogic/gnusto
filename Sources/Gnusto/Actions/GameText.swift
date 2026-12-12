@@ -453,12 +453,12 @@ public struct GameText: Sendable {
     /// contains — the ancestor-chain cycle case, distinct from putting an item
     /// directly into itself.
     public var cantPutInsideOwnContents: Line<Noun> = .naming {
-        "You can't put \($0) inside something it contains."
+        "You can't put \($0) inside something \($0.verb("it contains", "they contain"))."
     }
 
     /// The `putOn` counterpart to `cantPutInsideOwnContents`.
     public var cantPutOntoOwnContents: Line<Noun> = .naming {
-        "You can't put \($0) onto something it contains."
+        "You can't put \($0) onto something \($0.verb("it contains", "they contain"))."
     }
 
     /// Opening — or walking through — something that is locked.
@@ -609,7 +609,7 @@ public struct GameText: Sendable {
                 case (false, true):
                     " (containing \(GameText.list($0.insideContents.map(\.phrase))))"
                 case (true, false):
-                    " (with \(GameText.list($0.surfaceContents.map(\.phrase))) on it)"
+                    " (with \(GameText.list($0.surfaceContents.map(\.phrase))) on \($0.noun.verb("it", "them")))"
                 case (false, false):
                     " (containing \(GameText.list($0.insideContents.map(\.phrase))), with \(GameText.list($0.surfaceContents.map(\.phrase))) on top)"
                 }
@@ -704,7 +704,7 @@ public struct GameText: Sendable {
         let cap = 30
         let scalarCap = cap * 4
         let quoted =
-            word.count > cap || word.unicodeScalars.count > scalarCap
+            word.dropFirst(cap).first != nil || word.unicodeScalars.dropFirst(scalarCap).first != nil
             ? "\(String(word.unicodeScalars.prefix(scalarCap)).prefix(cap))…"
             : word
         return "I don't know the word \"\(quoted)\"."
@@ -771,7 +771,8 @@ public struct GameText: Sendable {
     /// A verb that takes a noun and a direction, given only the noun —
     /// answerable on the next line, because the direction ends the pattern.
     public var missingDirection: Line<Prompt> = .naming {
-        "Which way do you want to \($0.verb) \($0.object ?? "")?"
+        let object = $0.object.map { " \($0)" } ?? ""
+        return "Which way do you want to \($0.verb)\(object)?"
     }
 
     /// A noun phrase matching several things — answerable on the next line.

@@ -347,4 +347,71 @@ final class VerbMacroTests: XCTestCase {
                 """#),
             macros: macros)
     }
+
+    func testAcceptsQualifiedGnustoIntentExtension() {
+        let source = #"""
+            extension Gnusto.Intent {
+            #verb("sing")
+            }
+            """#
+        let expanded = #"""
+            extension Gnusto.Intent {
+            public static let sing = Intent(
+                "sing",
+                syntax: [
+                    SyntaxRule("sing", intent: Intent("sing"))
+                ]
+            )
+            }
+            """#
+        assertMacroExpansion(source, expandedSource: expanded, macros: macros)
+    }
+
+    func testAcceptsRecipientFirstPattern() {
+        assertMacroExpansion(
+            inIntentExtension(#"#verb("hand", ["hand", .indirectObject, .directObject])"#),
+            expandedSource: inIntentExtension(
+                #"""
+                public static let hand = Intent(
+                    "hand",
+                    syntax: [
+                        SyntaxRule("hand", .indirectObject, .directObject, intent: Intent("hand"))
+                    ]
+                )
+                """#),
+            macros: macros)
+    }
+
+    func testRejectsWhitespaceOnlyDisplayVerb() {
+        expectDiagnostic(
+            source: inIntentExtension(#"#verb("wind", ["w", .directObject], displayVerb: "   ")"#),
+            message: "the display verb must be a non-empty plain string literal.")
+    }
+
+    func testRejectsMissingIntentName() {
+        expectDiagnostic(
+            source: inIntentExtension("#verb()"),
+            message: "#verb needs an intent name.")
+    }
+
+    func testRejectsEmptyPatternArray() {
+        expectDiagnostic(
+            source: inIntentExtension(#"#verb("ring", [])"#),
+            message: "verb pattern \"\" must start with a literal word.")
+    }
+
+    func testRejectsDuplicateDirectObjectSlot() {
+        expectDiagnostic(
+            source: inIntentExtension(
+                #"#verb("tie", ["tie", .directObject, "to", .directObject])"#),
+            message: "verb pattern \"tie <object> to <object>\" has more than one <object> slot.")
+    }
+
+    func testRejectsDuplicateIndirectObjectSlot() {
+        expectDiagnostic(
+            source: inIntentExtension(
+                #"#verb("swap", ["swap", .directObject, "with", .indirectObject, "and", .indirectObject])"#),
+            message: "verb pattern \"swap <object> with <second object> and <second object>\" "
+                + "has more than one <second object> slot.")
+    }
 }
