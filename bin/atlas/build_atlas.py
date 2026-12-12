@@ -707,7 +707,7 @@ def cross_reference(rooms: list, objects: list, zil: list[ZilEntity]) -> Matchin
 
     for game in GAME_ORDER:
         here = {z.id: z for z in zil_rooms if z.game == game}
-        seeds = {mid: z.id for mid, z in m.rooms_by_name.items() if z.id in here}
+        seeds = {mid: z.id for mid, z in m.rooms_by_name.items() if z.game == game}
         placed, rejected = pair_by_graph(mdl_rooms, here, seeds)
 
         for mid, zid in placed.items():

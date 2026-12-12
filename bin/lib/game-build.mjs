@@ -36,6 +36,12 @@ function engineDeclaration(packageRoot) {
 export function findEngineRoot(packageRoot, environment = process.env) {
   if (environment.GNUSTO_REPO) return path.resolve(environment.GNUSTO_REPO);
   if (path.resolve(packageRoot) === TOOL_ROOT) return TOOL_ROOT;
+  // Honor an explicit local path dependency before probing .build/checkouts so
+  // a stale checkout from an earlier URL dependency cannot shadow a switch to path:.
+  try {
+    const dependency = engineDeclaration(packageRoot);
+    if (dependency.kind === 'path') return fs.realpathSync(dependency.location);
+  } catch {}
   const checkouts = path.join(packageRoot, '.build', 'checkouts');
   if (fs.existsSync(checkouts)) for (const entry of fs.readdirSync(checkouts)) {
     const candidate = path.join(checkouts, entry);
@@ -213,6 +219,7 @@ export async function acquireBuildLock(generatedRoot) {
   const command = process.platform === 'darwin' ? '/usr/bin/lockf' : 'flock';
   const helper = `process.stdout.write(${JSON.stringify(token)}); process.stdin.resume(); process.stdin.on('end', () => process.exit(0));`;
   const child = spawn(command, [...(process.platform === 'darwin' ? ['-k'] : []), lockFile, process.execPath, '-e', helper], {stdio: ['pipe', 'pipe', 'pipe']});
+  child.stdin.on('error', () => {});
   let errors = '';
   child.stderr.on('data', data => { errors += data; });
   const closed = new Promise(resolve => child.on('close', code => resolve(code)));
@@ -265,8 +272,17 @@ async function verifyDeploymentEngine(binary, environment) {
 export async function buildGame(spec, {force = false, swift = 'swift', environment = process.env} = {}) {
   const flags = buildFlags(environment);
   swift = swiftExecutable(swift, environment);
-  let expected = fingerprint(spec, swift, flags, environment);
-  if (!force) { const hit = cacheHit(spec, expected); if (hit) return hit; }
+  let expected = null;
+  if (!force) {
+    // Unlocked fast path: a concurrent builder may mutate workspace-state.json
+    // or checkouts mid-read, so treat any transient read/parse error as a miss
+    // and fall through to the locked path.
+    try {
+      expected = fingerprint(spec, swift, flags, environment);
+      const hit = cacheHit(spec, expected);
+      if (hit) return hit;
+    } catch {}
+  }
   const unlock = await acquireBuildLock(spec.generatedRoot);
   try {
     expected = fingerprint(spec, swift, flags, environment);

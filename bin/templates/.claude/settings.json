@@ -13,6 +13,8 @@
       "Bash(bin/playtest-replay:*)",
       "Bash(bin/playtest-routes:*)",
       "Bash(bin/playtest-measure:*)",
+      "Bash(bin/build-game:*)",
+      "Bash(bin/run-game:*)",
       "Bash(bin/export-game:*)",
       "Bash(swift build:*)",
       "Bash(swift test:*)",

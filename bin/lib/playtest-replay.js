@@ -105,7 +105,8 @@ function observationBefore(text, command) {
 // showing when a cut of seven hundred commands stops early. The caller's prefix
 // names its temp files, so a temp listing says which front door left it behind.
 function runReplay(prefix, name, commands, args) {
-  const list = path.join(os.tmpdir(), `${prefix}-${process.pid}-${name}.txt`)
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), `${prefix}-`))
+  const list = path.join(tempDir, `${name}.txt`)
   fs.writeFileSync(list, `${commands.join('\n')}\n`)
   try {
     const r = replay(['--commands', list, ...args])
@@ -113,7 +114,7 @@ function runReplay(prefix, name, commands, args) {
       ? { ok: true, out: r.out }
       : { ok: false, detail: r.out.trim().split('\n').slice(-3).join(' / ') }
   } finally {
-    fs.rmSync(list, { force: true })
+    fs.rmSync(tempDir, { recursive: true, force: true })
   }
 }
 

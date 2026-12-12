@@ -435,7 +435,7 @@ def parse_mdl_dungeon(text: str) -> tuple[list[MdlRoom], list[MdlObject]]:
             # an empty form — so "not a string" is the whole test. `makstr.44:279`
             # allocates those a bit too and adds it to STAR-BITS, which every room
             # carries; the empty string records that the source names it nothing.
-            obj.bit = form[1] if isinstance(form[1], str) else ""
+            obj.bit = form[1] if isinstance(form[1], str) and not isinstance(form[1], Str) else ""
         texts = [t for t in (resolve(x) for x in body[2:]) if t is not None]
         if texts:
             obj.name = texts[0]
