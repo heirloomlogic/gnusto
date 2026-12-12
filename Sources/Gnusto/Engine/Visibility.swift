@@ -131,6 +131,10 @@ enum Visibility {
 
     /// Takes the frame lock, so it must never be called from inside a
     /// `frame.with { … }` closure — the `Mutex` is not reentrant.
+    ///
+    /// Walks upward along `id`'s placement chain in O(depth) instead of
+    /// building a full `ContainmentIndex` and collecting every item in the
+    /// room, staying strictly equivalent to `collect(...).contains(id)`.
     private static func inScope(
         _ id: EntityID,
         observer: EntityID,
@@ -139,15 +143,84 @@ enum Visibility {
     ) -> Bool {
         let definition = frame.definition
         return frame.with { scratch in
-            collect(
-                observer: observer,
-                at: standing(observer, in: scratch.state),
-                definition: definition,
-                state: scratch.state,
-                index: scratch.state.containment(),
-                descendClosedTransparent: descendClosedTransparent
-            )
-            .contains(id)
+            let state = scratch.state
+            if id == observer { return true }
+            let location = standing(observer, in: state)
+            if id == .player, location == state.playerLocation { return true }
+            guard isPerceivable(id, definition: definition, state: state) else { return false }
+
+            // Lazily check darkness at `location` at most once (only needed for
+            // room/door/other-actor checks when `observer == .player`).
+            var cachedCanSeeRoom: Bool?
+            func canSeeRoom() -> Bool {
+                if let cachedCanSeeRoom { return cachedCanSeeRoom }
+                guard let location else {
+                    cachedCanSeeRoom = false
+                    return false
+                }
+                let visible =
+                    observer != .player
+                    || !isDark(at: location, definition: definition, state: state)
+                cachedCanSeeRoom = visible
+                return visible
+            }
+
+            // Doors live on exits rather than in room placements.
+            if definition.items[id]?.isDoor == true, let location, canSeeRoom(),
+                let exits = definition.exits[location],
+                exits.values.contains(where: {
+                    if case .door(_, id) = $0 { return true }
+                    return false
+                })
+            {
+                return true
+            }
+
+            var current = id
+            var seen: Set<EntityID>?
+            while true {
+                guard let placement = state.placements[current] else { return false }
+                switch placement {
+                case .heldBy(let holder):
+                    if holder == observer { return true }
+                    guard descendClosedTransparent, let location, canSeeRoom(),
+                        definition.items[holder]?.isActor == true,
+                        isPerceivable(holder, definition: definition, state: state)
+                    else { return false }
+                    if holder == .player {
+                        return observer != .player && location == state.playerLocation
+                    }
+                    return state.placements[holder] == .room(location)
+
+                case .room(let room):
+                    guard let location, room == location else { return false }
+                    return canSeeRoom()
+
+                case .on(let surface):
+                    var visited = seen ?? [id]
+                    guard visited.insert(surface).inserted,
+                        let def = definition.items[surface], def.isSurface,
+                        isPerceivable(surface, definition: definition, state: state)
+                    else { return false }
+                    seen = visited
+                    current = surface
+
+                case .inside(let container):
+                    var visited = seen ?? [id]
+                    guard visited.insert(container).inserted,
+                        let def = definition.items[container], def.isContainer,
+                        isPerceivable(container, definition: definition, state: state),
+                        descendClosedTransparent
+                            ? contentsVisible(container, definition: definition, state: state)
+                            : isOpen(container, definition: definition, state: state)
+                    else { return false }
+                    seen = visited
+                    current = container
+
+                case .nowhere:
+                    return false
+                }
+            }
         }
     }
 

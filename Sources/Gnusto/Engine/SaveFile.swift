@@ -84,17 +84,55 @@ struct SaveFile: Codable {
         self.declaredLocations = declaredLocations
     }
 
-    /// Just the header, decodable without the state.
-    ///
-    /// Read first so a file this build cannot parse can still say *why*: a save
-    /// from a newer format holds a `WorldState` whose shape is unknown here, so
-    /// decoding the whole file would fail as garbage and the player would be
-    /// told "Restore failed." about a file that is perfectly good and merely
-    /// too new. It earns a second answer on the way: a save for a *different
-    /// game* is now recognized as such even when its state won't decode.
-    private struct Envelope: Decodable {
-        let format: Int
-        let title: String
+    /// Maximum save file size `read(from:matching:pristineState:)` will load
+    /// into memory. Legitimate game states are tens of kilobytes; bounding the
+    /// read prevents a huge or special file (e.g. a FIFO or `/dev/zero`) from
+    /// exhausting memory or hanging the process before header validation.
+    static let maximumFileBytes = 16 * 1024 * 1024
+
+    /// Single-pass validated decoder: checks the header (`title` then `format`)
+    /// before touching `state`, so a wrong-game or newer-format save still
+    /// reports the right error without parsing the JSON document twice.
+    private struct CheckedSaveFile: Decodable {
+        static let expectedTitleKey = CodingUserInfoKey(
+            rawValue: "Gnusto.SaveFile.expectedTitle")
+
+        let state: WorldState
+        let declaredTimerNames: [String]?
+        let declaredLocations: [EntityID]?
+
+        private enum CodingKeys: String, CodingKey {
+            case format
+            case title
+            case state
+            case declaredTimerNames
+            case declaredLocations
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            let format = try container.decode(Int.self, forKey: .format)
+            let title = try container.decode(String.self, forKey: .title)
+            // Title before format, because the title is the more fundamental
+            // answer and the two can both be wrong at once: a save for *another
+            // game* in a format this build doesn't read is not "written by a
+            // different version of this game", and told that, a player goes looking
+            // for an old build of something they were never playing.
+            if let key = Self.expectedTitleKey,
+                let expectedTitle = decoder.userInfo[key] as? String,
+                title != expectedTitle
+            {
+                throw SaveFile.ReadError.wrongGame
+            }
+            guard (SaveFile.minimumReadableFormat...SaveFile.currentFormat).contains(format) else {
+                throw SaveFile.ReadError.unsupportedFormat
+            }
+            state = try container.decode(WorldState.self, forKey: .state)
+            declaredTimerNames = try container.decodeIfPresent(
+                [String].self, forKey: .declaredTimerNames)
+            declaredLocations = try container.decodeIfPresent(
+                [EntityID].self, forKey: .declaredLocations)
+        }
     }
 
     /// Why a read was rejected — mapped to distinct player-facing lines.
@@ -151,25 +189,32 @@ struct SaveFile: Codable {
     static func read(
         from url: URL, matching definition: GameDefinition, pristineState: WorldState
     ) throws(ReadError) -> WorldState {
-        // The header first, and the state only once the header says this build
-        // can make sense of it — see `Envelope`.
-        guard let data = try? Data(contentsOf: url),
-            let envelope = try? JSONDecoder().decode(Envelope.self, from: data)
+        // Reject non-regular files (FIFOs, devices, directories), symlinks, and
+        // oversized files before reading any bytes into memory.
+        guard
+            let values = try? url.resourceValues(
+                forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+            values.isRegularFile == true,
+            values.isSymbolicLink != true,
+            let fileSize = values.fileSize,
+            fileSize >= 0,
+            fileSize <= Self.maximumFileBytes,
+            let data = try? Data(contentsOf: url),
+            data.count <= Self.maximumFileBytes
         else { throw .unreadable }
-        // Title before format, because the title is the more fundamental
-        // answer and the two can both be wrong at once: a save for *another
-        // game* in a format this build doesn't read is not "written by a
-        // different version of this game", and told that, a player goes looking
-        // for an old build of something they were never playing. Which game a
-        // file belongs to is knowable whatever its format — the envelope is
-        // two scalars and doesn't move — so nothing is gained by asking about
-        // the shape first.
-        guard envelope.title == definition.title else { throw .wrongGame }
-        guard (minimumReadableFormat...currentFormat).contains(envelope.format) else {
-            throw .unsupportedFormat
+
+        let decoder = JSONDecoder()
+        if let key = CheckedSaveFile.expectedTitleKey {
+            decoder.userInfo[key] = definition.title
         }
-        guard let file = try? JSONDecoder().decode(SaveFile.self, from: data)
-        else { throw .unreadable }
+        let file: CheckedSaveFile
+        do {
+            file = try decoder.decode(CheckedSaveFile.self, from: data)
+        } catch let error as ReadError {
+            throw error
+        } catch {
+            throw .unreadable
+        }
         guard file.state.isConsistent(with: definition) else { throw .inconsistent }
         let reconciled = reconcile(
             file.state, with: definition, pristineState: pristineState,

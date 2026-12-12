@@ -181,10 +181,13 @@ enum RoomDescriber {
         func listContents(
             _ ids: [EntityID]?,
             of holder: EntityID,
-            as line: GameText.Line<GameText.Holding>
+            as line: GameText.Line<GameText.Holding>,
+            excluding boarded: EntityID?
         ) {
             for id in ids ?? []
-            where Visibility.isPerceivable(id, definition: definition, state: state) {
+            where id != boarded
+                && Visibility.isPerceivable(id, definition: definition, state: state)
+            {
                 sayListing(of: id) {
                     line(frame.indefiniteNoun(of: id), frame.definiteNoun(of: holder))
                 }
@@ -201,7 +204,9 @@ enum RoomDescriber {
 
             // "On the X is a Y." for a surface standing in the room.
             if item.isSurface {
-                listContents(index.onSurface[itemID], of: itemID, as: definition.text.itemOnSurface)
+                listContents(
+                    index.onSurface[itemID], of: itemID, as: definition.text.itemOnSurface,
+                    excluding: vehicle)
             }
 
             // "In the X is a Y." for a container whose contents are visible —
@@ -212,7 +217,8 @@ enum RoomDescriber {
             // hull.
             if Visibility.contentsVisible(itemID, definition: definition, state: state) {
                 listContents(
-                    index.inContainer[itemID], of: itemID, as: definition.text.itemInContainer)
+                    index.inContainer[itemID], of: itemID, as: definition.text.itemInContainer,
+                    excluding: vehicle)
             }
         }
 

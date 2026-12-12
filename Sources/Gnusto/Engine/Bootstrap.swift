@@ -180,11 +180,20 @@ enum Bootstrap {
         // but its declarations have no namespace and are never registered.
         // Catch them in the same host-property walk that discovers plugins for
         // status fields, before their first live read can trap mid-turn.
-        let plugins = gameChildren.compactMap { child -> (property: String, plugin: any GamePlugin)? in
-            guard let property = child.label, let plugin = child.value as? any GamePlugin,
-                !(child.value is any GameContent)
-            else { return nil }
-            return (property, plugin)
+        var plugins: [(property: String, plugin: any GamePlugin)] = []
+        func collectPlugins(from children: [Mirror.Child], prefix: String?) {
+            for child in children {
+                guard let label = child.label, let plugin = child.value as? any GamePlugin,
+                    !(child.value is any GameContent)
+                else { continue }
+                let property = prefix.map { "\($0).\(label)" } ?? label
+                plugins.append((property, plugin))
+            }
+        }
+        collectPlugins(from: gameChildren, prefix: nil)
+        for module in modules {
+            collectPlugins(
+                from: Array(Mirror(reflecting: module).children), prefix: module.namespace)
         }
         for (property, plugin) in plugins {
             let owner = "\(type(of: plugin))"
@@ -245,7 +254,9 @@ enum Bootstrap {
 
             for child in Mirror(reflecting: subject).children {
                 guard var label = child.label else { continue }
-                if label.hasPrefix("_") { label.removeFirst() }  // property wrappers
+                if child.value is AnyGlobal, label.hasPrefix("_") {
+                    label.removeFirst()  // property wrappers (@Global, @Latch)
+                }
                 let id = namespace.map { EntityID("\($0).\(label)") } ?? EntityID(label)
 
                 switch child.value {
@@ -298,6 +309,12 @@ enum Bootstrap {
 
                 case let global as AnyGlobal:
                     guard claim(id) else { continue }
+                    if let existing = registry.id(for: global.token) {
+                        diagnostics.append(
+                            "\"\(id)\" and \"\(existing)\" are the same @Global value; "
+                                + "each global must be its own declaration.")
+                        continue
+                    }
                     registry.ids[ObjectIdentifier(global.token)] = id
                     globals[id] = GlobalDefinition(
                         defaultValue: global.defaultStateValue.validated(forGlobal: id),
@@ -473,8 +490,10 @@ enum Bootstrap {
             }
         }
 
-        let mapEntries = game.map.entries + modules.flatMap { $0.map.entries }
-        for entry in mapEntries {
+        let mapEntries: [(namespace: String?, entry: MapEntry)] =
+            game.map.entries.map { (nil, $0) }
+            + modules.flatMap { module in module.map.entries.map { (module.namespace, $0) } }
+        for (ownerNamespace, entry) in mapEntries {
             if entry.isSecret, let subject = nonExitSubject(of: entry) {
                 diagnostics.append("\(subject) is declared .secret; only an exit can be secret.")
             }
@@ -533,8 +552,14 @@ enum Bootstrap {
                     let toID = resolveLocation(
                         to, role: "the \(direction) exit from \"\(fromID)\"")
                 else { continue }
+                let ownedCondition: @Sendable () -> Bool =
+                    if let ownerNamespace {
+                        { Ctx.owned(ownerNamespace, condition) }
+                    } else {
+                        condition
+                    }
                 claimExit(
-                    .conditional(to: toID, condition: condition, blocked: blocked),
+                    .conditional(to: toID, condition: ownedCondition, blocked: blocked),
                     direction, from: fromID, secret: entry.isSecret)
 
             case .dynamicExit(let from, let direction, let mapsTo, let destination):
@@ -555,11 +580,17 @@ enum Bootstrap {
                 let mapsToID = mapsTo.flatMap {
                     resolveLocation($0, role: "the map destination of \"\(fromID)\"'s \(direction) exit")
                 }
+                let ownedDestination: @Sendable () -> Location =
+                    if let ownerNamespace {
+                        { Ctx.owned(ownerNamespace, destination) }
+                    } else {
+                        destination
+                    }
                 claimExit(
                     .dynamic(
                         destination: {
                             Ctx.current.dynamicDestination(
-                                destination(), from: fromID, toward: direction)
+                                ownedDestination(), from: fromID, toward: direction)
                         },
                         mapsTo: mapsToID),
                     direction, from: fromID, secret: entry.isSecret)
@@ -660,11 +691,15 @@ enum Bootstrap {
         /// however the walk came to it. Every member finds the same loop, and
         /// so does everything hanging off one, and that is what lets the caller
         /// report it once.
+        var verifiedAcyclic: Set<EntityID> = []
         func placementLoop(from id: EntityID) -> [(id: EntityID, link: HolderLink)]? {
             var chain: [(id: EntityID, link: HolderLink)] = []
+            var seen: Set<EntityID> = []
             var current = id
-            while true {
-                if let start = chain.firstIndex(where: { $0.id == current }) {
+            while !verifiedAcyclic.contains(current) {
+                if !seen.insert(current).inserted,
+                    let start = chain.firstIndex(where: { $0.id == current })
+                {
                     let loop = chain[start...]
                     guard let anchor = loop.indices.min(by: { loop[$0].id < loop[$1].id })
                     else { return nil }
@@ -678,15 +713,19 @@ enum Bootstrap {
                 // Actor can only start in a room — but `Placement.heldBy`
                 // reserves itself for NPC inventories, and walking it is free.
                 case .heldBy(let holder): link = ("held by", holder)
-                case .room, .nowhere, nil: return nil
+                case .room, .nowhere, nil:
+                    verifiedAcyclic.formUnion(seen)
+                    return nil
                 }
                 chain.append((current, link))
                 current = link.holder
             }
+            verifiedAcyclic.formUnion(seen)
+            return nil
         }
 
         var loopsReported: Set<EntityID> = []
-        for id in placements.keys.sorted() {
+        for id in placements.keys.sorted() where !verifiedAcyclic.contains(id) {
             guard let loop = placementLoop(from: id),
                 let anchor = loop.first,
                 loopsReported.insert(anchor.id).inserted
@@ -855,6 +894,11 @@ enum Bootstrap {
         // parser drops in front of a noun. Reserved words are tested before
         // possessives, so `her` — which is in both sets — reports as the
         // pronoun, the costlier of the two.
+        var itemWords: Set<String> = []
+        for lexicon in vocabulary.itemLexicons.values {
+            itemWords.formUnion(lexicon.nouns)
+            itemWords.formUnion(lexicon.adjectives)
+        }
         let customNoise = (modules.flatMap(\.noiseWords) + game.noiseWords)
             .flatMap(Vocabulary.words(in:))
         for word in customNoise + Vocabulary.defaultNoiseWords.sorted() {
@@ -873,9 +917,7 @@ enum Bootstrap {
                     "a word that excepts objects from a group"
                 } else if Vocabulary.possessives.contains(word) {
                     "a possessive the parser drops in front of a noun"
-                } else if vocabulary.itemLexicons.values.contains(where: {
-                    $0.nouns.contains(word) || $0.adjectives.contains(word)
-                }) {
+                } else if itemWords.contains(word) {
                     "an item word"
                 } else {
                     nil
@@ -1134,7 +1176,8 @@ enum Bootstrap {
         // the same Mirror walk that catches an unlisted bundle above. Anything
         // that is both is already counted as a bundle.
         var statusFields: [@Sendable () -> [(String, String)]] = modules.map { module in
-            { module.statusFields }
+            let namespace = module.namespace
+            return { Ctx.owned(namespace) { module.statusFields } }
         }
         for (_, plugin) in plugins {
             statusFields.append { plugin.statusFields }
@@ -1445,6 +1488,14 @@ enum Bootstrap {
             watchedIntents.formUnion(rule.intents)
         }
         watchedIntents.formUnion(customActions.map(\.intent))
+        let engineRuleIntents = Set(declaredRules.flatMap(\.intents))
+            .intersection(DefaultActions.engineIntents)
+        for intent in engineRuleIntents.sorted(by: { $0.raw < $1.raw }) {
+            definition.warnings.append(
+                "a rule watches engine-level intent \"\(intent.raw)\", which the engine "
+                    + "handles before the turn pipeline — that rule will never run.")
+        }
+
         let deadIntents =
             watchedIntents
             .subtracting(producedIntents)

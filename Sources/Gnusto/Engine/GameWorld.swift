@@ -324,6 +324,12 @@ public actor GameWorld {
             return (result, TurnAudit(answeredPrompt: true, input: inputEvent))
         }
 
+        // Once the game has reached a final state (won, lost, or quit), no
+        // further commands advance moves, timers, or epilogues.
+        if state.status.isFinal {
+            return (freeReply(""), TurnAudit(input: .command))
+        }
+
         // One walk of the world per line, not per parse: nothing between the
         // readings below mutates state, and AGAIN and OOPS each hand a second
         // line to the same parser.
@@ -403,7 +409,8 @@ public actor GameWorld {
     /// - Parameter tokens: the line, as the parser saw it.
     /// - Returns: the tokens outside the game's whole vocabulary.
     private func unknownWords(in tokens: [String]) -> [String] {
-        tokens.filter { !definition.vocabulary.knows($0) }
+        guard tokens.count <= StandardParser.tokenLimit else { return [] }
+        return tokens.filter { $0 != "," && !definition.vocabulary.knows($0) }
     }
 
     /// One token list parsed and run — the tail of ``performAudited(_:)``, and
@@ -733,6 +740,7 @@ public actor GameWorld {
         // what the *player* can get at and runs stage 4 once per object, and
         // stage 4 is exactly what an order never reaches.
         guard parsed.actor == nil, Self.multiObjectIntents.contains(intent) else {
+            state = snapshot
             return freeReply(definition.text.multipleNotAllowedWith(parsed.verbPhrase))
         }
 
@@ -743,6 +751,7 @@ public actor GameWorld {
         case .objects(let expanded):
             objects = expanded
         case .empty(let message):
+            state = snapshot
             return freeReply(message)
         case .dark, .holder:
             // Falls through into the turn below rather than replying for
@@ -929,7 +938,10 @@ public actor GameWorld {
             // answer: what you hold, direct children only, so DROP ALL empties
             // your hands and not your sack. Worn items are placed
             // `.heldBy(.player)` too, which is why they come along.
-            objects = inDisplayOrder(state.containment().held[.player] ?? [])
+            objects = inDisplayOrder(
+                (state.containment().held[.player] ?? []).filter {
+                    Visibility.isPerceivable($0, definition: definition, state: state)
+                })
         case .them:
             guard !state.pronounThem.isEmpty else {
                 return .empty(definition.text.noReferent("them"))
@@ -941,7 +953,9 @@ public actor GameWorld {
             let visible = Visibility.visibleItems(
                 at: state.playerLocation, definition: definition, state: state,
                 index: state.containment())
-            objects = inDisplayOrder(state.pronounThem.filter { visible.contains($0) })
+            var seen: Set<EntityID> = []
+            objects = inDisplayOrder(
+                state.pronounThem.filter { visible.contains($0) && seen.insert($0).inserted })
             guard !objects.isEmpty else {
                 return .empty(definition.text.cantSeeAnySuchThing())
             }
@@ -1788,7 +1802,9 @@ public actor GameWorld {
         // every turn, so `begin()` records the opening room before the first
         // command is typed and nothing changes state between one turn's close
         // and the next turn's parse. (#332)
-        state.metActors.formUnion(visibleActorsHere())
+        if !definition.castIDs.isSubset(of: state.metActors) {
+            state.metActors.formUnion(visibleActorsHere())
+        }
         // Merged rather than adopted, and merged *here* for the reason the line
         // above is here: `commit` is the single exit of every turn, so a room
         // the turn stood the player in cannot be lost by a path that forgot to
