@@ -204,10 +204,20 @@ enum SaveStore {
     static func existingSaves(in directory: URL) -> [(name: String, url: URL)] {
         let contents =
             (try? FileManager.default.contentsOfDirectory(
-                at: directory, includingPropertiesForKeys: nil)) ?? []
+                at: directory,
+                includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey])) ?? []
         return
             contents
-            .filter { $0.pathExtension == fileExtension }
+            .filter { url in
+                guard url.pathExtension == fileExtension else { return false }
+                guard
+                    let values = try? url.resourceValues(
+                        forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+                    values.isRegularFile == true,
+                    values.isSymbolicLink != true
+                else { return false }
+                return true
+            }
             .compactMap { url -> (name: String, url: URL)? in
                 let basename = url.deletingPathExtension().lastPathComponent
                 let nfc = slotName(of: url)
@@ -245,17 +255,28 @@ enum SaveStore {
     /// - Returns: the existing file and its name, or `nil`.
     static func existingSave(_ answer: String, in directory: URL) -> (url: URL, name: String)? {
         let trimmed = answer.trimmingCharacters(in: .whitespaces)
-        guard let url = locate(trimmed, in: directory),
-            FileManager.default.fileExists(atPath: url.path)
-        else { return nil }
-        if isExplicitPath(trimmed) { return (url: url, name: url.path) }
-        // The listing's own name where the file is one it lists, so the
-        // question quotes what the restore prompt would offer. The fallback is
-        // for the file `locate` did not find in the directory and the volume
-        // says is there anyway — a case-insensitive match on the computed path
-        // — which the listing has no entry for and so no name of.
-        let listed = existingSaves(in: directory).first { $0.url == url }
-        return (url: url, name: listed?.name ?? slotName(of: url))
+        guard let computed = resolve(trimmed, in: directory) else { return nil }
+        if isExplicitPath(trimmed) {
+            guard isRegularNonSymlink(computed) else { return nil }
+            return (url: computed, name: computed.path)
+        }
+        if let wanted = FilesystemName.unbounded(trimmed),
+            let listed = existingSaves(in: directory).first(where: { $0.name == wanted })
+        {
+            return (url: listed.url, name: listed.name)
+        }
+        guard isRegularNonSymlink(computed) else { return nil }
+        return (url: computed, name: slotName(of: computed))
+    }
+
+    private static func isRegularNonSymlink(_ url: URL) -> Bool {
+        guard
+            let values = try? url.resourceValues(
+                forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+            values.isRegularFile == true,
+            values.isSymbolicLink != true
+        else { return false }
+        return true
     }
 
     /// The name a save file is listed and spoken of under: its basename without

@@ -244,6 +244,22 @@ public struct Actor: Sendable, Equatable {
         asItem.location
     }
 
+    /// The room the actor is *directly* standing in, or `nil` when offstage,
+    /// inside a container, on a surface, or carried by someone.
+    ///
+    /// Unlike ``location``, this does not climb out of enclosing containers or
+    /// hands — matching `Visibility.standing`. Autonomous behaviors (`roams`,
+    /// `follows`, `steals`, `Clock.schedule`) consult this so an actor shut in
+    /// a chest or carried off idles instead of teleporting out.
+    public var standingLocation: Location? {
+        let frame = Ctx.current
+        let id = self.id
+        guard let roomID = frame.with({ Visibility.standing(id, in: $0.state) }) else {
+            return nil
+        }
+        return frame.definition.registry.locations[roomID]
+    }
+
     /// True if the actor is in the location.
     ///
     /// - Parameter location: the room to test.

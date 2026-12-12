@@ -99,6 +99,11 @@ public func startFuse(_ name: String, after turns: Int? = nil) {
     if let turns, turns < 1 {
         fatalError("Gnusto: startFuse(\"\(name)\", after: \(turns)) — a fuse needs at least one turn.")
     }
+    if let turns, turns > WorldState.counterLimit {
+        fatalError(
+            "Gnusto: startFuse(\"\(name)\", after: \(turns)) — a running fuse's count is "
+                + "carried by every save and may not exceed \(WorldState.counterLimit).")
+    }
     let count = turns ?? declared
     frame.with { scratch in
         scratch.state.activeFuses[key] = count

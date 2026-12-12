@@ -597,14 +597,19 @@ extension WorldState {
         guard isLocation(playerLocation) else { return false }
 
         // Every placement's key is a declared item, and its target resolves to
-        // an entity of the right kind (surfaces hold, containers contain).
+        // an entity of the right kind (surfaces hold, containers contain, actors
+        // carry). The synthesized `.player` entity is always `.nowhere`.
         for (key, placement) in placements {
             guard isItem(key) else { return false }
+            if key == .player {
+                guard case .nowhere = placement else { return false }
+                continue
+            }
             switch placement {
             case .room(let id):
                 guard isLocation(id) else { return false }
             case .heldBy(let id):
-                guard isItem(id) else { return false }
+                guard let def = items[id], def.isActor else { return false }
             case .on(let id):
                 guard let def = items[id], def.isSurface else { return false }
             case .inside(let id):
@@ -615,21 +620,26 @@ extension WorldState {
         }
 
         // The containment graph must be acyclic: walking each item's parent
-        // chain (on / inside / held-by another item) must terminate.
+        // chain (on / inside / held-by another item) must terminate. Memoizing
+        // verified-acyclic nodes keeps the whole pass linear in the number of
+        // placed items.
         func parentItem(of placement: Placement) -> EntityID? {
             switch placement {
-            case .on(let id), .inside(let id): return id
-            case .heldBy(let id): return id
+            case .on(let id), .inside(let id), .heldBy(let id): return id
             case .room, .nowhere: return nil
             }
         }
-        for start in placements.keys {
+        var verifiedAcyclic: Set<EntityID> = []
+        for start in placements.keys where !verifiedAcyclic.contains(start) {
             var seen: Set<EntityID> = [start]
             var current = start
-            while let parent = placements[current].flatMap(parentItem) {
+            while let parent = placements[current].flatMap(parentItem),
+                !verifiedAcyclic.contains(parent)
+            {
                 guard seen.insert(parent).inserted else { return false }
                 current = parent
             }
+            verifiedAcyclic.formUnion(seen)
         }
 
         // Trait-gated and existence sets: each holds only declared entities of
@@ -647,8 +657,13 @@ extension WorldState {
         guard descriptionOverrides.keys.allSatisfy(isEntity) else { return false }
 
         // Pronouns name items; a boarded vehicle is an enterable item.
+        // `pronounThem` holds at most one entry per declared item so a crafted
+        // save cannot force unbounded repeated execution in `take them` / `drop them`.
         if let it = pronounIt, !isItem(it) { return false }
-        guard pronounThem.allSatisfy(isItem) else { return false }
+        guard pronounThem.count <= items.count,
+            Set(pronounThem).count == pronounThem.count,
+            pronounThem.allSatisfy(isItem)
+        else { return false }
         if let him = pronounHim, !isItem(him) { return false }
         if let her = pronounHer, !isItem(her) { return false }
         if let vehicle = playerVehicle, items[vehicle]?.isEnterable != true { return false }
@@ -696,7 +711,9 @@ extension WorldState {
         // part of the save-compatibility surface from here on, so a save
         // written under a higher limit is refused whole by a build with a lower
         // one.
-        guard lastCommand.count <= StandardParser.tokenLimit else { return false }
+        guard lastCommand.count <= StandardParser.tokenLimit,
+            lastCommand.reduce(0, { $0 + $1.utf8.count }) <= StandardParser.inputByteLimit
+        else { return false }
 
         // A save is taken mid-play, with a move count that is non-negative and
         // small enough to go on counting. A score may be negative — a game can

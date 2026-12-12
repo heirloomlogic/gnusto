@@ -106,7 +106,11 @@ public struct Global<Value: GlobalValue>: Sendable, AnyGlobal {
         nonmutating set {
             let frame = Ctx.current
             let id = frame.id(for: token, describing: "@Global")
-            frame.with { $0.state.globals[id] = newValue.stateValue.validated(forGlobal: id) }
+            // Box and validate outside the non-reentrant `frame.with` Mutex so
+            // custom `GlobalValue` / `Codable` encoders cannot deadlock if they
+            // touch live state or hold the lock across JSON serialization.
+            let boxed = newValue.stateValue.validated(forGlobal: id)
+            frame.with { $0.state.globals[id] = boxed }
         }
     }
 }

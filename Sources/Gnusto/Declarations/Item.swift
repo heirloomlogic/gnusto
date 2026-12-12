@@ -371,6 +371,14 @@ public struct Item: Sendable, Equatable {
         return frame.definition.registry.locations[roomID]
     }
 
+    private func requireNotPlayer(_ id: EntityID, operation: String) {
+        if id == .player {
+            fatalError(
+                "Gnusto: cannot call \(operation) on player.item — the player has no item "
+                    + "placement; move the player with player.location = … or try enter(…).")
+        }
+    }
+
     /// Moves the item directly to a location, bypassing the usual actions.
     ///
     /// Moving the vehicle the player has boarded moves its passenger — the
@@ -386,6 +394,7 @@ public struct Item: Sendable, Equatable {
     /// - Parameter location: the room to move the item into.
     public func move(to location: Location) {
         let (frame, id) = resolved
+        requireNotPlayer(id, operation: "move(to:)")
         let locationID = location.id
         frame.with { scratch in
             if scratch.state.playerVehicle == id {
@@ -404,6 +413,7 @@ public struct Item: Sendable, Equatable {
     /// - Parameter container: the container to move the item into.
     public func move(inside container: Item) {
         let (frame, id) = resolved
+        requireNotPlayer(id, operation: "move(inside:)")
         let containerID = container.holding(.container, moving: id, in: frame)
         frame.with { $0.state.place(id, .inside(containerID)) }
     }
@@ -415,6 +425,7 @@ public struct Item: Sendable, Equatable {
     /// - Parameter surface: the surface to move the item onto.
     public func move(onto surface: Item) {
         let (frame, id) = resolved
+        requireNotPlayer(id, operation: "move(onto:)")
         let surfaceID = surface.holding(.surface, moving: id, in: frame)
         frame.with { $0.state.place(id, .on(surfaceID)) }
     }
@@ -467,6 +478,7 @@ public struct Item: Sendable, Equatable {
     /// - Parameter holder: the entity to hold the item.
     public func move(heldBy holder: Item) {
         let (frame, id) = resolved
+        requireNotPlayer(id, operation: "move(heldBy:)")
         let holderID = holder.holding(.actor, moving: id, in: frame)
         frame.with { $0.state.place(id, .heldBy(holderID)) }
     }
@@ -485,15 +497,25 @@ public struct Item: Sendable, Equatable {
     /// hands; `move(heldBy: player.item)` leaves it worn.
     public func moveToPlayer() {
         let (frame, id) = resolved
+        requireNotPlayer(id, operation: "moveToPlayer()")
         frame.with { scratch in
             scratch.state.place(id, .heldBy(.player))
             scratch.state.wornItems.remove(id)
         }
     }
 
+    /// Package-internal check for whether this item is an unconscious actor,
+    /// allowing official plugins like `GnustoConversation` to honor
+    /// `Actor.isUnconscious` on `command.directObject` / `indirectObject`.
+    package var isUnconsciousActor: Bool {
+        let (frame, id) = resolved
+        return frame.with { $0.state.unconsciousActors.contains(id) }
+    }
+
     /// Removes the item from play.
     public func vanish() {
         let (frame, id) = resolved
+        requireNotPlayer(id, operation: "vanish()")
         frame.with { $0.state.place(id, .nowhere) }
     }
 
@@ -527,6 +549,8 @@ public struct Item: Sendable, Equatable {
     public func replace(with other: Item) {
         let (frame, id) = resolved
         let otherID = other.id
+        requireNotPlayer(id, operation: "replace(with:)")
+        requireNotPlayer(otherID, operation: "replace(with:)")
         guard otherID != id else { return }
         // Read the placement before `vanish()` overwrites it, and let `vanish()`
         // stay the one definition of leaving play.

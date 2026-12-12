@@ -8,7 +8,72 @@ import Testing
 /// Regression tests for security, correctness, parser, plugin, playtest, and
 /// demo-game defects uncovered and fixed during the full-codebase audit.
 struct AuditRegressionTests {
-    // MARK: - Parser & Action Correctness
+    // MARK: - SaveFile & WorldState Hardening
+
+    @Test("SaveFile.read rejects symlinks before opening the target")
+    func saveFileReadRejectsSymlinks() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let (definition, state) = try Bootstrap.buildCore(OperaHouse())
+        let realFile = dir.appendingPathComponent("real.gnusto")
+        try SaveFile.write(state, title: definition.title, to: realFile)
+
+        let link = dir.appendingPathComponent("link.gnusto")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: realFile)
+
+        #expect(throws: SaveFile.ReadError.unreadable) {
+            _ = try SaveFile.read(from: link, matching: definition, pristineState: state)
+        }
+    }
+
+    @Test("SaveStore.existingSaves ignores symlinks")
+    func saveStoreIgnoresSymlinks() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let realFile = dir.appendingPathComponent("slot1.gnusto")
+        try Data("{}".utf8).write(to: realFile)
+        let link = dir.appendingPathComponent("alias.gnusto")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: realFile)
+
+        let slots = SaveStore.existingSaves(in: dir)
+        #expect(slots.map(\.name) == ["slot1"])
+        #expect(SaveStore.existingSave("alias", in: dir) == nil)
+    }
+
+    @Test(
+        "WorldState.isConsistent rejects corrupted player placement, non-actor holder, duplicate them, and oversized lastCommand"
+    )
+    func worldStateConsistencyRejectsCorruptFields() throws {
+        let (definition, pristine) = try Bootstrap.buildCore(OperaHouse())
+        let cloakID = try #require(definition.items.keys.first { "\($0)" == "cloak" })
+        let foyerID = try #require(definition.locations.keys.first { "\($0)" == "foyer" })
+
+        var badPlayerPlacement = pristine
+        badPlayerPlacement.place(.player, .room(foyerID))
+        #expect(!badPlayerPlacement.isConsistent(with: definition))
+
+        var badHolder = pristine
+        badHolder.place(cloakID, .heldBy(cloakID))
+        #expect(!badHolder.isConsistent(with: definition))
+
+        var duplicateThem = pristine
+        duplicateThem.pronounThem = [cloakID, cloakID]
+        #expect(!duplicateThem.isConsistent(with: definition))
+
+        var hugeLastCommand = pristine
+        hugeLastCommand.lastCommand = [
+            String(repeating: "a", count: StandardParser.inputByteLimit + 1)
+        ]
+        #expect(!hugeLastCommand.isConsistent(with: definition))
+    }
+
+    // MARK: - Parser & Engine Correctness
 
     @Test("StandardParser rejects oversized raw inputs cleanly before allocating huge token arrays")
     func parserRejectsOversizedInput() async throws {
@@ -61,6 +126,36 @@ struct AuditRegressionTests {
 
         let transcript = try await play(TwoGuardsGame(), ["guard, hello"])
         #expect(transcript.contains("Which do you mean"))
+    }
+
+    @Test("lone commas do not report `,` as an unknown word or trigger false multi-object errors")
+    func loneCommasAreHandledCleanly() async throws {
+        struct CommaGame: Game {
+            let title = "Comma"
+            let intro = "A room."
+            let room = Location { name("Room") }
+            let coin = Item { name("coin") }
+            let box = Item {
+                name("box")
+                container
+                openable
+                startsOpen
+            }
+            var map: WorldMap {
+                player.starts(in: room)
+                coin.starts(inside: box)
+                box.starts(in: room)
+            }
+        }
+
+        let world = try GameWorld(game: CommaGame())
+        _ = await world.begin()
+        let report1 = await world.performAudited("take , from box")
+        #expect(!report1.result.prose.contains("I don't know the word \",\""))
+        #expect(!report1.audit.unknownWords.contains(","))
+
+        let report2 = await world.performAudited("put coin in , box")
+        #expect(!report2.result.prose.contains("multiple objects"))
     }
 
     @Test(
@@ -131,6 +226,34 @@ struct AuditRegressionTests {
         let transcript = try await play(HiddenItemGame(), ["inventory"])
         #expect(!transcript.contains("hidden token"))
         #expect(transcript.contains("empty-handed"))
+    }
+
+    @Test("GameWorld.performAudited refuses to advance turns after game over")
+    func performAuditedStopsAfterFinalStatus() async throws {
+        struct InstantWinGame: Game {
+            let title = "Instant"
+            let intro = "Here."
+            let room = Location { name("Room") }
+            let button = Item { name("button") }
+            var map: WorldMap {
+                player.starts(in: room)
+                button.starts(in: room)
+            }
+            var rules: Rules {
+                button.before(.push) {
+                    say("Click.")
+                    try end(won: true)
+                }
+            }
+        }
+
+        let world = try GameWorld(game: InstantWinGame())
+        _ = await world.begin()
+        _ = await world.performAudited("push button")
+        let movesAtEnd = await world.state.moves
+        let after = await world.performAudited("wait")
+        #expect(after.result.prose.isEmpty)
+        #expect(await world.state.moves == movesAtEnd)
     }
 }
 

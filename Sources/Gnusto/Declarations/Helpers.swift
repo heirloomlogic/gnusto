@@ -1,6 +1,6 @@
 /// Thrown by the turn-control helpers to stop or replace command stages;
 /// caught by the engine, never seen by author code.
-enum TurnInterrupt: Error {
+package enum TurnInterrupt: Error {
     case redirected(Command)
     case refused(message: String)
     case replied(message: String)
@@ -13,6 +13,26 @@ enum TurnInterrupt: Error {
     /// told the game has no answer for them, and the world does not move on
     /// the strength of a non-event.
     case unhandled(message: String)
+
+    /// True when `error` is a `refuse(_:)` / `require(_:else:)` turn interrupt.
+    /// Used by official plugins (such as `GnustoConversation`) to roll back
+    /// tentative bookkeeping when a rule body refuses.
+    package static func isRefusal(_ error: any Error) -> Bool {
+        if case .refused = error as? TurnInterrupt { return true }
+        return false
+    }
+
+    /// True when `error` ends a spell effect on a *success* path (`handled()` or
+    /// `end(won:)`), so `GnustoSpellcasting` still deducts the spell's cost
+    /// while leaving `refuse(_:)` and non-empty `reply(_:)` refusals free.
+    package static func commitsSpellCost(_ error: any Error) -> Bool {
+        switch error as? TurnInterrupt {
+        case .gameOver, .replied(message: ""):
+            return true
+        default:
+            return false
+        }
+    }
 }
 
 /// Prints a message as part of the turn's output.

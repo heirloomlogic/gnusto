@@ -79,14 +79,44 @@ public struct Burden: GameContent {
             // through the frame, and the lock is not reentrant.
             let id = target.id
             let frame = Ctx.current
-            guard !frame.with({ $0.state.isPossession(id, of: .player) }) else { return }
-            guard player.burden + target.burden > carryCap else { return }
+            let (alreadyHeld, playerBurden, targetBurden): (Bool, Int, Int) = frame.with {
+                scratch in
+                if scratch.state.isPossession(id, of: .player) {
+                    return (true, 0, 0)
+                }
+                let index = scratch.state.containment()
+                let carried = index.closure(under: index.held[.player] ?? [])
+                let targetClosure = index.closure(under: [id])
+                let definitions = frame.definition.items
+                return (
+                    false,
+                    Self.sumWeights(of: carried, definitions: definitions),
+                    Self.sumWeights(of: targetClosure, definitions: definitions)
+                )
+            }
+            guard !alreadyHeld else { return }
+            let (total, overflow) = playerBurden.addingReportingOverflow(targetBurden)
+            let exceeds = overflow ? (playerBurden > 0 && targetBurden > 0) : total > carryCap
+            guard exceeds else { return }
             // Over the cap — but only say so where `take` would otherwise have
             // lifted it. Every line `take` owns is about this particular
             // thing, and so outranks the broadest answer the verb has.
             guard DefaultActions.takeRefusal(for: target, frame: frame) == nil else { return }
             try refuse(gameText.handsFull(target.definiteNoun))
         }
+    }
+
+    fileprivate static func sumWeights(
+        of ids: Set<EntityID>, definitions: [EntityID: ItemDefinition]
+    ) -> Int {
+        var total = 0
+        for id in ids {
+            let weight = TraitKey<Int>.weight.value(
+                for: definitions[id]?.customTraits[TraitKey<Int>.weight.name], of: .item)
+            let (sum, overflow) = total.addingReportingOverflow(weight)
+            total = overflow ? (weight >= 0 ? Int.max : Int.min) : sum
+        }
+        return total
     }
 }
 
@@ -103,8 +133,7 @@ extension Item {
         let reachable = frame.with { scratch in
             scratch.state.containment().closure(under: rootIDs)
         }
-        return reachable.compactMap { frame.definition.registry.items[$0] }
-            .reduce(0) { $0 + $1[default: .weight] }
+        return Burden.sumWeights(of: reachable, definitions: frame.definition.items)
     }
 }
 
