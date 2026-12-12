@@ -204,6 +204,13 @@ struct Vocabulary: Sendable {
     /// `sortedVerbWords`.
     var sortedDirectionWords: [String] = []
 
+    /// The structural prepositions, sorted once at bootstrap.
+    var sortedPrepositions: [String] = []
+
+    /// Grammar/filler words (noise + reserved + conjunctions + exclusions +
+    /// possessives), sorted once at bootstrap.
+    var sortedFillerWords: [String] = []
+
     /// True if the word appears anywhere in the game's vocabulary.
     func knows(_ word: String) -> Bool {
         allKnownWords.contains(word)
@@ -304,6 +311,14 @@ struct Vocabulary: Sendable {
         }
         sortedVerbWords = verbWords.sorted()
         sortedDirectionWords = directions.keys.sorted()
+        sortedPrepositions = prepositions.sorted()
+        sortedFillerWords =
+            noiseWords
+            .union(Self.reservedWords)
+            .union(Self.conjunctions)
+            .union(Self.exclusions)
+            .union(Self.possessives)
+            .sorted()
     }
 
     static let standardDirections: [String: Direction] = [

@@ -38,11 +38,6 @@ extension GameWorld {
                 nouns.formUnion(lexicon.nouns)
                 adjectives.formUnion(lexicon.adjectives)
             }
-            let filler = vocabulary.noiseWords
-                .union(Vocabulary.reservedWords)
-                .union(Vocabulary.conjunctions)
-                .union(Vocabulary.exclusions)
-                .union(Vocabulary.possessives)
             let expectsFilename: Bool
             switch pendingPrompt {
             case .saveFilename, .restoreFilename:
@@ -56,8 +51,8 @@ extension GameWorld {
                 nouns: nouns.sorted(),
                 adjectives: adjectives.sorted(),
                 directions: vocabulary.sortedDirectionWords,
-                prepositions: vocabulary.prepositions.sorted(),
-                filler: filler.sorted())
+                prepositions: vocabulary.sortedPrepositions,
+                filler: vocabulary.sortedFillerWords)
         }
     }
 }

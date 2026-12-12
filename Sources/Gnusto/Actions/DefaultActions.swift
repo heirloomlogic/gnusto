@@ -303,42 +303,62 @@ enum DefaultActions {
         guard Visibility.isReachable(id, frame: frame) else {
             try refuse(frame.definition.text.cantReach(item.definiteNoun))
         }
-        if item.isLocked {
-            try refuse(frame.definition.text.locked(item.definiteNoun))
-        }
         if item.isOpen {
             try refuse(frame.definition.text.alreadyOpen())
         }
-        let contents = frame.with { scratch -> [GameText.Noun] in
+        if item.isLocked {
+            try refuse(frame.definition.text.locked(item.definiteNoun))
+        }
+        let definition = frame.definition
+        let (wasDark, contents, isDarkNow) = frame.with { scratch -> (Bool, [GameText.Noun], Bool) in
+            let wasDark = Visibility.isDark(
+                at: scratch.state.playerLocation, definition: definition, state: scratch.state)
             scratch.state.openItems.insert(id)
-            return perceivableContents(of: id, in: &scratch, frame: frame)
+            let contents = perceivableContents(of: id, in: &scratch, frame: frame)
+            let isDarkNow = Visibility.isDark(
+                at: scratch.state.playerLocation, definition: definition, state: scratch.state)
+            return (wasDark, contents, isDarkNow)
         }
         if contents.isEmpty {
-            frame.say(frame.definition.text.opened())
+            frame.say(definition.text.opened())
         } else {
             // Labelled rather than positional: as closures these two took the
             // container *first*, and both slots are a `Noun`, so a silent
             // reversal is exactly what the compiler cannot catch.
             frame.say(
-                frame.definition.text.openingReveals(
+                definition.text.openingReveals(
                     .init(item: .list(contents), holder: item.definiteNoun)))
+        }
+        if wasDark && !isDarkNow {
+            RoomDescriber.describeCurrentLocation(mode: .look, frame: frame)
         }
     }
 
     static func close(_ command: Command, frame: TurnFrame) throws {
         let item = try requireDirectObject(command)
         let id = item.id
-        guard frame.definition.items[id]?.isOpenable == true else {
-            try refuse(frame.definition.text.cantCloseThat())
+        let definition = frame.definition
+        guard definition.items[id]?.isOpenable == true else {
+            try refuse(definition.text.cantCloseThat())
         }
         guard Visibility.isReachable(id, frame: frame) else {
-            try refuse(frame.definition.text.cantReach(item.definiteNoun))
+            try refuse(definition.text.cantReach(item.definiteNoun))
         }
         guard item.isOpen else {
-            try refuse(frame.definition.text.alreadyClosed())
+            try refuse(definition.text.alreadyClosed())
         }
-        frame.with { _ = $0.state.openItems.remove(id) }
-        frame.say(frame.definition.text.closed())
+        let (wasDark, isDarkNow) = frame.with { scratch -> (Bool, Bool) in
+            let wasDark = Visibility.isDark(
+                at: scratch.state.playerLocation, definition: definition, state: scratch.state)
+            scratch.state.openItems.remove(id)
+            let isDarkNow = Visibility.isDark(
+                at: scratch.state.playerLocation, definition: definition, state: scratch.state)
+            return (wasDark, isDarkNow)
+        }
+        frame.say(definition.text.closed())
+        if !wasDark && isDarkNow {
+            frame.sayOnceThisTurn(definition.text.nowDark())
+        }
     }
 
     static func lock(_ command: Command, frame: TurnFrame) throws {
@@ -898,6 +918,10 @@ enum DefaultActions {
                     .map(frame.indefiniteNoun(of:))
             }
             return (containment.held[.player] ?? [])
+                .filter {
+                    Visibility.isPerceivable(
+                        $0, definition: frame.definition, state: scratch.state)
+                }
                 .map { id in
                     GameText.Carried.Entry(
                         noun: frame.indefiniteNoun(of: id),

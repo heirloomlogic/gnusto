@@ -25,6 +25,17 @@ public protocol LineSubject: Sendable {
     /// a plural one is what catches a template that hard-codes its agreement,
     /// and ``GameText/Noun/samples`` is where the pair is spelled.
     static var samples: [Self] { get }
+
+    /// Examples partitioned by independent grammatical branch (e.g. named vs
+    /// bare for `Optional` subjects), so `expectNoStockRefusal` derives a
+    /// meaningful invariant fragment per branch rather than intersecting
+    /// unrelated templates down to punctuation.
+    static var sampleGroups: [[Self]] { get }
+}
+
+extension LineSubject {
+    /// Defaults to a single group containing ``samples``.
+    public static var sampleGroups: [[Self]] { [samples] }
 }
 
 /// A subject a line is allowed to leave unsaid.
@@ -68,6 +79,21 @@ public protocol StockLine: Sendable {
     /// Every sentence this line can print, rendered from its subject's own
     /// examples.
     var samples: [String] { get }
+
+    /// Whether this line was built with ``GameText/Line/live(_:)`` and therefore
+    /// reads live turn state when called (so sweeps outside a turn frame must
+    /// not invoke it).
+    var isLive: Bool { get }
+
+    /// Samples partitioned by independent template branch (e.g. named vs bare).
+    var sampleGroups: [[String]] { get }
+}
+
+extension StockLine {
+    /// Defaults to `false` for static or subject-parameterized stock lines.
+    public var isLive: Bool { false }
+    /// Defaults to a single group containing ``samples``.
+    public var sampleGroups: [[String]] { [samples] }
 }
 
 extension GameText {
@@ -129,14 +155,29 @@ extension GameText {
     /// phrase, so a line with no verb to agree reads exactly as it would have
     /// with a `String`.
     public struct Line<Object: LineSubject>: Sendable {
-        private let body: @Sendable (Object) -> String
+        private final class Box: Sendable {
+            let body: @Sendable (Object) -> String
+            let isLive: Bool
+
+            init(isLive: Bool, body: @escaping @Sendable (Object) -> String) {
+                self.isLive = isLive
+                self.body = body
+            }
+        }
+
+        private let box: Box
+
+        /// True when constructed via ``live(_:)``.
+        public var isLive: Bool { box.isLive }
 
         /// The private door both `naming` factories come through, so that every
         /// public way to build a line is one a game should be using. A raw
         /// closure taking the object is not among them: the whole point of
         /// ``naming(orBare:_:)-(_,(GameText.Noun)->String)`` is that it will not let you write half a line.
-        fileprivate init(_ body: @escaping @Sendable (Object) -> String) {
-            self.body = body
+        fileprivate init(
+            isLive: Bool = false, _ body: @escaping @Sendable (Object) -> String
+        ) {
+            self.box = Box(isLive: isLive, body: body)
         }
 
         /// Renders the line for one object. The engine calls this; a game
@@ -145,7 +186,7 @@ extension GameText {
         /// - Parameter object: what the line is about.
         /// - Returns: the sentence to print.
         public func callAsFunction(_ object: Object) -> String {
-            body(object)
+            box.body(object)
         }
     }
 }
@@ -155,6 +196,12 @@ extension GameText.Line: StockLine {
     /// examples.
     public var samples: [String] {
         Object.samples.map { self($0) }
+    }
+
+    /// Samples partitioned by independent template branch; empty for `.live` lines.
+    public var sampleGroups: [[String]] {
+        guard !isLive else { return [] }
+        return Object.sampleGroups.map { $0.map { self($0) } }
     }
 }
 
@@ -252,7 +299,7 @@ extension GameText.Line where Object == GameText.Nothing {
     ///   handed nothing: whatever it consults, it reaches for itself.
     /// - Returns: the line.
     public static func live(_ line: @escaping @Sendable () -> String) -> Self {
-        .init { _ in line() }
+        .init(isLive: true) { _ in line() }
     }
 
     /// Renders the line. The engine calls this; a game assigns the line and
@@ -287,6 +334,11 @@ extension GameText.Noun: DroppableSubject, NamedSubject {
 extension Optional: LineSubject where Wrapped: LineSubject {
     /// Every wrapped case and the bare case, so a game that re-voices the naming half and leaves the bare half in the engine's words is caught.
     public static var samples: [Self] { Wrapped.samples.map(Self.some) + [nil] }
+
+    /// Separates the named (`some`) branch from the bare (`nil`) branch.
+    public static var sampleGroups: [[Self]] {
+        Wrapped.sampleGroups.map { $0.map(Self.some) } + [[nil]]
+    }
 }
 
 extension Optional: DroppableSubject where Wrapped: DroppableSubject {}
