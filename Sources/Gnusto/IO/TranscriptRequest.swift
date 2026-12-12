@@ -38,7 +38,11 @@ public enum TranscriptRequest: Sendable {
     ///   - title: the game title naming the default transcript file.
     ///   - environment: the environment to read `GNUSTO_TRANSCRIPT` from.
     public init(gameTitled title: String, environment: [String: String]) {
-        guard let value = environment["GNUSTO_TRANSCRIPT"], !value.isEmpty else {
+        guard
+            let value = environment["GNUSTO_TRANSCRIPT"]?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+            !value.isEmpty
+        else {
             self = .unset
             return
         }

@@ -6,6 +6,7 @@ import Synchronization
 public final class ScriptedIOHandler: IOHandler {
     private struct Log: Sendable {
         var pending: [Input]
+        var nextIndex = 0
         var transcript = ""
     }
 
@@ -45,8 +46,9 @@ public final class ScriptedIOHandler: IOHandler {
     /// - Returns: the next scripted input, or `nil` once it runs out.
     public func readLine(prompt: String) -> Input? {
         box.withLock { log in
-            guard !log.pending.isEmpty else { return nil }
-            let input = log.pending.removeFirst()
+            guard log.nextIndex < log.pending.count else { return nil }
+            let input = log.pending[log.nextIndex]
+            log.nextIndex += 1
             switch input {
             case .line(let line): log.transcript += "\(prompt)\(line)\n"
             case .quit: log.transcript += "\(prompt)\n"

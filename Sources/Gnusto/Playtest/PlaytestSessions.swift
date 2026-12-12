@@ -136,26 +136,8 @@ actor PlaytestSessions {
                 sharing one share its save slots.
                 """)
         }
-        let labelDirectory = Self.directory(forLabel: label, under: root)
-        let saveDirectory = Self.savesDirectory(under: labelDirectory)
-        do {
-            try FileManager.default.createDirectory(
-                at: saveDirectory, withIntermediateDirectories: true)
-        } catch {
-            throw PlaytestError("Couldn't create \(saveDirectory.path): \(error)")
-        }
-
-        // Staged here — after the saves directory exists and before anything
-        // else does — so a `savesFrom` that names an empty or missing source
-        // refuses while the only thing on disk is a directory this label was
-        // going to have anyway. Staged after the probe was allocated, it would
-        // leave a probe directory belonging to a session that never opened.
-        let staged = try savesFrom.map { try Self.stageSlots(from: $0, into: saveDirectory) }
-
-        // Read and seed-checked before a probe is allocated, on the same
-        // argument staging uses: a `start` that names nothing, or names a route
-        // recorded under another seed, must refuse while the only thing on disk
-        // is a directory this label was going to have anyway.
+        // Read and seed-checked *before* touching disk or staging saves, so a
+        // missing route or seed mismatch leaves the label directory untouched.
         let route = try start.map {
             try PlaytestRoute.load(named: $0, game: prepared.typeName, environment: environment)
         }
@@ -169,6 +151,20 @@ actor PlaytestSessions {
                 Open at seed \(route.seed), or pick a route recorded at \(seed). Nothing ran.
                 """)
         }
+
+        let labelDirectory = Self.directory(forLabel: label, under: root)
+        let saveDirectory = Self.savesDirectory(under: labelDirectory)
+        do {
+            try FileManager.default.createDirectory(
+                at: saveDirectory, withIntermediateDirectories: true)
+        } catch {
+            throw PlaytestError("Couldn't create \(saveDirectory.path): \(error)")
+        }
+
+        // Staged here — after the saves directory exists and before a probe is
+        // allocated — so a `savesFrom` that names an empty or missing source
+        // refuses without leaving an orphaned probe directory behind.
+        let staged = try savesFrom.map { try Self.stageSlots(from: $0, into: saveDirectory) }
 
         let (probe, directory) = try Self.allocateProbe(in: labelDirectory)
         let id = "\(label)/\(probe)"
@@ -187,9 +183,15 @@ actor PlaytestSessions {
         // A deep start is played here rather than lazily, so that a route that
         // no longer lands where its manifest says refuses out of `open` — the
         // one call that can still say "nothing ran" — instead of quietly handing
-        // a tester a landing nobody meant. Registered only once it stands.
+        // a tester a landing nobody meant. Registered only once it stands; on
+        // failure, remove the newly allocated probe directory so it does not leak.
         if let route {
-            try await session.verifyLanding(against: route)
+            do {
+                try await session.verifyLanding(against: route)
+            } catch {
+                try? FileManager.default.removeItem(at: directory)
+                throw error
+            }
         }
         sessions[id] = session
         touch(id)
@@ -624,7 +626,10 @@ actor PlaytestSessions {
     /// - Parameter environment: the process environment.
     /// - Returns: the play-test root directory.
     private static func root(environment: [String: String]) -> URL {
-        if let override = environment["GNUSTO_PLAYTEST_DIR"], !override.isEmpty {
+        if let override = environment["GNUSTO_PLAYTEST_DIR"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+            !override.isEmpty
+        {
             return URL(
                 fileURLWithPath: (override as NSString).expandingTildeInPath,
                 isDirectory: true)

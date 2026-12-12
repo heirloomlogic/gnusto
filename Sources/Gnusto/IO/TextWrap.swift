@@ -149,8 +149,9 @@ public enum TextWrap {
     /// - Parameter text: the text to fold.
     /// - Returns: the text with its soft breaks folded to spaces.
     static func fold(_ text: String) -> String {
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
-        guard var folded = lines.first.map(String.init) else { return text }
+        let normalized = text.contains("\r") ? text.replacingOccurrences(of: "\r\n", with: "\n") : text
+        let lines = normalized.split(separator: "\n", omittingEmptySubsequences: false)
+        guard var folded = lines.first.map(String.init) else { return normalized }
         var previous = lines[0]
         for line in lines.dropFirst() {
             if isSoftBreak(between: previous, and: line) {
@@ -219,7 +220,8 @@ public enum TextWrap {
                 if preformatted {
                     lines += hardSplit(Substring(segment), width: width)
                 } else {
-                    let words = segment.split(separator: " ", omittingEmptySubsequences: true)
+                    let words = segment.split(
+                        whereSeparator: { $0 == " " || $0 == "\t" })
                     lines += wrapWords(words, width: width)
                 }
             }
@@ -342,7 +344,7 @@ public enum TextWrap {
         let line = starts.lastIndex(where: { $0 <= offset }) ?? 0
 
         let column = DisplayWidth.columns(of: characters[starts[line]..<offset])
-        if column == width { return (line + 1, 0) }  // exact fill wraps to next line
+        if column >= width { return (line + 1, 0) }  // exact or wide fill wraps to next line
         return (line, column)
     }
 }

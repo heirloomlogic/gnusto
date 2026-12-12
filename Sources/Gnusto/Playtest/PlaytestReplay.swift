@@ -286,9 +286,12 @@ enum PlaytestReplay {
         let commandsURL = directory.appendingPathComponent("commands.txt")
         guard
             (try? Data(commands.map { "\($0)\n" }.joined().utf8).write(
-                to: commandsURL, options: .atomic)) != nil,
-            (try? Data(transcript.utf8).write(to: transcriptURL, options: .atomic)) != nil
+                to: commandsURL, options: .atomic)) != nil
         else { return nil }
+        guard (try? Data(transcript.utf8).write(to: transcriptURL, options: .atomic)) != nil else {
+            try? FileManager.default.removeItem(at: commandsURL)
+            return nil
+        }
 
         // A staged probe keeps the bytes it was staged with, beside the
         // transcript, under the name `bin/playtest-replay` uses — labels get
@@ -424,7 +427,10 @@ enum PlaytestReplay {
     private static func verdict(on expect: String, in blocks: [Block]) -> Verdict {
         let needle = squeezed(expect)
         if !needle.isEmpty {
-            for block in blocks where squeezed(prose(in: block.text)).contains(needle) {
+            for block in blocks
+            where squeezed(prose(in: block.text, hasCommandEcho: block.command != nil)).contains(
+                needle)
+            {
                 return Verdict(
                     found: true, turn: block.index, room: block.room, moves: block.moves,
                     command: block.command, context: block.text)
@@ -440,10 +446,15 @@ enum PlaytestReplay {
             context: last?.text ?? "")
     }
 
-    /// A block without its status footers — the game talking, and nothing the
-    /// harness added.
-    private static func prose(in text: String) -> String {
-        text.split(separator: "\n", omittingEmptySubsequences: false)
+    /// A block without its status footers or echoed `> command` line — the game
+    /// talking, and nothing the harness added.
+    private static func prose(in text: String, hasCommandEcho: Bool) -> String {
+        var lines = text.split(separator: "\n", omittingEmptySubsequences: false)[...]
+        if hasCommandEcho, lines.first?.hasPrefix("> ") == true {
+            lines = lines.dropFirst()
+        }
+        return
+            lines
             .filter { !$0.hasPrefix("[status] ") }
             .joined(separator: "\n")
     }

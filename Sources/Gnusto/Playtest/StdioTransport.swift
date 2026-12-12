@@ -248,11 +248,18 @@ func writeAllBytes(_ descriptor: Int32, _ bytes: [UInt8]) {
     bytes.withUnsafeBytes { raw in
         guard let base = raw.baseAddress else { return }
         var offset = 0
+        var againRetries = 0
         while offset < raw.count {
             let written = writeBytes(descriptor, base + offset, raw.count - offset)
             if written > 0 {
                 offset += written
-            } else if written < 0 && (errno == EINTR || errno == EAGAIN) {
+                againRetries = 0
+            } else if written < 0 && errno == EINTR {
+                continue
+            } else if written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) {
+                againRetries += 1
+                guard againRetries <= 1_000 else { return }
+                usleep(1_000)
                 continue
             } else {
                 return

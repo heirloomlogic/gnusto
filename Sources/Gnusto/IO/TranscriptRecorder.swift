@@ -1,5 +1,11 @@
 import Foundation
 
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+
 /// Where session transcripts are written, mirroring `SaveStore`'s directory
 /// convention: a `GNUSTO_TRANSCRIPT_DIR` override, else a per-game folder under
 /// the user's application-support directory. A transcript is a plain-text
@@ -22,7 +28,10 @@ enum TranscriptStore {
         forGameTitled title: String,
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> URL {
-        if let override = environment["GNUSTO_TRANSCRIPT_DIR"], !override.isEmpty {
+        if let override = environment["GNUSTO_TRANSCRIPT_DIR"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+            !override.isEmpty
+        {
             return URL(
                 fileURLWithPath: (override as NSString).expandingTildeInPath,
                 isDirectory: true)
@@ -56,10 +65,13 @@ enum TranscriptStore {
         now: Date = Date(),
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> URL {
-        if let name, SaveStore.isExplicitPath(name) {
-            return URL(fileURLWithPath: (name as NSString).expandingTildeInPath)
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let trimmed, !trimmed.isEmpty, SaveStore.isExplicitPath(trimmed) {
+            return URL(fileURLWithPath: (trimmed as NSString).expandingTildeInPath)
         }
-        let base = name.map(sanitize) ?? "\(sanitize(title))-\(timestamp(now))"
+        let base =
+            (trimmed.flatMap { $0.isEmpty ? nil : $0 }).map(sanitize)
+            ?? "\(sanitize(title))-\(timestamp(now))"
         return
             defaultDirectory(forGameTitled: title, environment: environment)
             .appendingPathComponent(base)
@@ -120,8 +132,22 @@ final class TranscriptRecorder {
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(),
             withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: url.path, contents: nil)
+        #if canImport(Darwin) || canImport(Glibc)
+        // Refuse symlinks (`O_NOFOLLOW`) and create owner-only (0600) atomically.
+        let fd = open(url.path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        self.handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        #else
+        guard
+            FileManager.default.createFile(
+                atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600])
+        else {
+            throw CocoaError(.fileWriteUnknown)
+        }
         self.handle = try FileHandle(forWritingTo: url)
+        #endif
         self.path = url.path
     }
 

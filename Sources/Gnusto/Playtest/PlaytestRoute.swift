@@ -166,6 +166,15 @@ struct PlaytestRoute: Sendable {
                     commands instead.
                     """)
             }
+            guard TesterInput.transcriptCommand(written) == nil else {
+                throw PlaytestError(
+                    """
+                    Route "\(name)" command \(offset + 1) is a script/unscript command \
+                    ("\(written)"): \(url.path) may not toggle transcript recording because \
+                    a route replays identically under both the MCP session and the REPL. \
+                    Nothing ran.
+                    """)
+            }
         }
 
         // Blank lines are dropped; a `//` or `#` line is kept, because the session
@@ -225,7 +234,10 @@ struct PlaytestRoute: Sendable {
     /// - Returns: the directory `<name>.json` sits in.
     static func root(game: String, environment: [String: String]) -> URL {
         let base: URL
-        if let override = environment["GNUSTO_PLAYTEST_ROUTES"], !override.isEmpty {
+        if let override = environment["GNUSTO_PLAYTEST_ROUTES"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+            !override.isEmpty
+        {
             base = URL(
                 fileURLWithPath: (override as NSString).expandingTildeInPath,
                 isDirectory: true)

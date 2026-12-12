@@ -12,5 +12,5 @@ import Foundation
 ///
 /// - Parameter line: the line to write, without its newline.
 public func writeToStandardError(_ line: String) {
-    FileHandle.standardError.write(Data("\(line)\n".utf8))
+    try? FileHandle.standardError.write(contentsOf: Data("\(line)\n".utf8))
 }
