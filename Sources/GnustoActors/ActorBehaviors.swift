@@ -73,8 +73,8 @@ public struct ActorBehaviors: GamePlugin {
         daemon(name, autostart: true) {
             // The host's gate first: a false gate is a quiet turn, no draw.
             guard condition() else { return }
-            // Guards before any draw, so absent actors burn no randomness.
-            guard let here = actor.location, rooms.contains(here) else { return }
+            // Guards before any draw, so absent or enclosed actors burn no randomness.
+            guard let here = actor.standingLocation, rooms.contains(here) else { return }
             guard !actor.isUnconscious else { return }
             guard chance(percent) else { return }
             let elsewhere = rooms.filter { $0 != here }
@@ -82,12 +82,13 @@ public struct ActorBehaviors: GamePlugin {
             let destination = elsewhere[random(0...elsewhere.count - 1)]
 
             let playerRoom = player.location
-            let playerSees = playerRoom.isLit
-            if let departure, playerSees, playerRoom == here {
+            if let departure, playerRoom.isLit, playerRoom == here {
                 say(departure)
             }
             actor.move(to: destination)
-            if let arrival, playerSees, playerRoom == destination {
+            // Re-check light *after* the move: an actor carrying a lit light
+            // source illuminates the room they step into.
+            if let arrival, playerRoom.isLit, playerRoom == destination {
                 say(arrival)
             }
         }
@@ -141,7 +142,7 @@ public struct ActorBehaviors: GamePlugin {
         daemon(name, autostart: true) {
             // The host's gate first: a false gate is a quiet turn.
             guard condition() else { return }
-            guard let here = actor.location else { return }  // idle while offstage
+            guard let here = actor.standingLocation else { return }  // idle while offstage/enclosed
             guard !actor.isUnconscious else { return }
             let dest = player.location
             // The whitelist is on the destination: where he *will* walk, not
@@ -183,8 +184,8 @@ public struct ActorBehaviors: GamePlugin {
         announcement: GameText.Line<GameText.Noun>
     ) -> TimedEvent {
         daemon(name, autostart: true) {
-            // Guards before any draw, so absent actors burn no randomness.
-            guard let here = actor.location, player.location == here else { return }
+            // Guards before any draw, so absent or enclosed actors burn no randomness.
+            guard let here = actor.standingLocation, player.location == here else { return }
             guard !actor.isUnconscious else { return }
             // Two reach sets, unioned — the decision #119 asked for. The
             // player's is here for the pockets, which an actor's own reach set
@@ -229,6 +230,7 @@ public struct ActorBehaviors: GamePlugin {
     ) -> Rules {
         for intent in intents {
             actor.before(intent) {
+                guard command.actor == nil, !actor.isUnconscious else { return }
                 try reply(text)
             }
         }

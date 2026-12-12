@@ -288,18 +288,28 @@ public struct Spellcasting: GameContent {
                 try require(scroll.isHeld, else: text.noScroll(word))
             }
 
-            try effect()
-
-            switch cost {
-            case .cantrip:
-                break
-            case .prepared:
-                prepared.byKey[key] = nil
-            case .energy(let amount):
-                mana -= amount
-            case .scroll(let scroll):
-                scroll.vanish()
+            func payCost() {
+                switch cost {
+                case .cantrip:
+                    break
+                case .prepared:
+                    prepared.byKey[key] = nil
+                case .energy(let amount):
+                    mana = max(0, mana - amount)
+                case .scroll(let scroll):
+                    scroll.vanish()
+                }
             }
+
+            do {
+                try effect()
+            } catch {
+                if TurnInterrupt.commitsSpellCost(error) {
+                    payCost()
+                }
+                throw error
+            }
+            payCost()
         }
     }
 

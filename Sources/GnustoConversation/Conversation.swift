@@ -109,6 +109,11 @@ public struct Conversation: GameContent {
         public var nothingToTalkAbout: GameText.Line<GameText.Noun> = .naming {
             "\($0.sentenceCased) \($0.verb("waits", "wait")) for you to come to the point."
         }
+        /// Refusal for trying to converse with or show something to an
+        /// unconscious actor.
+        public var unconscious: GameText.Line<GameText.Noun> = .naming {
+            "\($0.sentenceCased) \($0.verb("is", "are")) unconscious."
+        }
 
         /// Creates the table in the engine's own voice; a game re-skins the
         /// lines it cares about and leaves the rest.
@@ -235,6 +240,8 @@ public struct Conversation: GameContent {
         let rows = entries()
         for intent in intents {
             actor.before(intent) {
+                guard command.actor == nil, command.directObject?.id == actor.id else { return }
+                try require(!actor.isUnconscious, else: text.unconscious(actor.definiteNoun))
                 guard let asked = command.topic else { return }
                 let known = knowledge.facts
                 guard
@@ -245,57 +252,55 @@ public struct Conversation: GameContent {
                     if let fallback { try reply(fallback) }
                     return
                 }
-                // Teaching happens on every hearing, repeat or not. `learn` is
-                // idempotent, so this matters only to a game that has called
-                // `forget` in between, where re-teaching is the least
-                // surprising thing to do.
-                if let taught = row.taught { learn(taught) }
                 try sayOnce(
                     row.again ?? (row.inheritsTableAgain ? again : nil),
                     key: { row.key(inTableOf: actor.id) },
+                    learning: row.taught,
                     then: row.body)
             }
         }
     }
 
-    /// Give `body` once and `again` every time after — the retirement rule
-    /// `topics`, `greeting` and `shows` all share.
-    ///
-    /// The mark goes down *before* the body, not after: a `reply:` answer
-    /// throws, so for it there is no "after", and moving the insert below the
-    /// body silently disables the feature. That invariant is the reason this is
-    /// one function rather than three copies of six lines.
-    ///
-    /// `key` is a closure because `topics` derives its key from the matched row
-    /// and only wants to pay for that when there is an `again:` to track.
-    ///
-    /// - Parameters:
-    ///   - again: what to say on a repeat, or `nil` to repeat forever and
-    ///     record nothing — which is what keeps a game that writes no `again:`
-    ///     byte-identical across saves.
-    ///   - key: the heard-set key, evaluated only when `again` is non-nil.
-    ///   - gate: a requirement on the first answer, run after the repeat has
-    ///     been answered and before the answer is recorded — so a refused
-    ///     first showing does not count as one, and a repeat is answered
-    ///     whether or not the requirement still holds.
-    ///   - body: the answer in full.
-    /// - Throws: whatever `gate` or `body` throws, and the `TurnInterrupt`
-    ///   that `reply` raises to end the turn on a repeat.
     func sayOnce(
         _ again: String?,
         key: () -> String,
         gate: () throws -> Void = {},
+        learning fact: Fact? = nil,
+        teachOnRepeat: Bool = true,
         then body: () throws -> Void
     ) throws {
+        var insertedKey: String?
         if let again {
             let key = key()
-            if heard.rows.contains(key) { try reply(again) }
+            if heard.rows.contains(key) {
+                if teachOnRepeat, let fact { learn(fact) }
+                try reply(again)
+            }
             try gate()
             heard.rows.insert(key)
+            insertedKey = key
         } else {
             try gate()
         }
-        try body()
+        let newlyLearned: Fact? =
+            if let fact, !knows(fact) {
+                fact
+            } else {
+                nil
+            }
+        if let fact { learn(fact) }
+        do {
+            try body()
+        } catch {
+            // Roll back tentative `heard` and newly learned `fact` when the
+            // body refused (`refuse` / `require`), while keeping them for
+            // `reply` / `handled` / `end`.
+            if TurnInterrupt.isRefusal(error) {
+                if let insertedKey { heard.rows.remove(insertedKey) }
+                if let newlyLearned { forget(newlyLearned) }
+            }
+            throw error
+        }
     }
 
     /// What an actor does when a particular thing is put in front of them.
@@ -364,21 +369,23 @@ public struct Conversation: GameContent {
         // rules run indirect-object first, so this fires ahead of any rule
         // the shown item has of its own.
         return actor.before(.show) {
-            guard command.directObject == item else { return }
+            guard command.actor == nil, command.directObject == item,
+                command.indirectObject?.id == actor.id
+            else { return }
+            try require(!actor.isUnconscious, else: text.unconscious(actor.definiteNoun))
             // The held check is the gate rather than a line above: a repeat
             // answers with `again:` whether or not the thing is still in the
             // player's hands — the body may have taken it, and "the glove is
             // in her lap" is the right answer to showing it twice.
             try sayOnce(
                 again, key: { key },
-                gate: { try require(item.isHeld, else: gameText.notHolding()) }
-            ) {
-                // A repeat never gets here — `again:` is the whole of its
-                // answer — so the fact is taught on the showing that earns
-                // the reaction, and the repeat has already taught it.
-                if let fact { learn(fact) }
-                try body()
-            }
+                gate: {
+                    try require(actor.isReachable, else: gameText.cantReach(actor.definiteNoun))
+                    try require(item.isHeld, else: gameText.notHolding())
+                },
+                learning: fact,
+                teachOnRepeat: false,
+                then: body)
         }
     }
 
@@ -441,8 +448,9 @@ public struct Conversation: GameContent {
         let key = "\(actor.id)\u{1F}!greeting"
         for intent in intents {
             actor.before(intent) {
-                if let fact { learn(fact) }
-                try sayOnce(again, key: { key }, then: body)
+                guard command.actor == nil, command.directObject?.id == actor.id else { return }
+                try require(!actor.isUnconscious, else: text.unconscious(actor.definiteNoun))
+                try sayOnce(again, key: { key }, learning: fact, then: body)
             }
         }
     }
@@ -506,5 +514,6 @@ public struct Conversation: GameContent {
     private func requireSomebodyElse(_ addressee: Item) throws {
         try require(!addressee.isPlayer, else: text.cantTalkToSelf())
         try require(addressee.isActor, else: text.cantTalkTo())
+        try require(!addressee.isUnconsciousActor, else: text.unconscious(addressee.definiteNoun))
     }
 }

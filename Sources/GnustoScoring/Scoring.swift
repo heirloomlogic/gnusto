@@ -130,6 +130,11 @@ public struct Scoring: GameContent {
     ///
     /// - Parameter points: points subtracted from the score; may go negative.
     public func penalize(_ points: Int) {
+        guard points >= 0 else {
+            fatalError(
+                "GnustoScoring: penalize(\(points)) requires a non-negative penalty; "
+                    + "use awardOnce(_:) to award points.")
+        }
         guard points != 0 else { return }
         player.score -= points
     }
@@ -257,10 +262,13 @@ extension Scoring: ScoreDeclaring {
     /// - Parameter items: every item in the assembled world.
     /// - Returns: the total, or `nil` when this game declared nothing to check.
     public func declaredMaxScore(items: [Item]) -> Int? {
+        let hasTreasureValues = items.contains {
+            $0[.takeValue] != nil || $0[.depositValue] != nil
+        }
+        guard !awards.isEmpty || hasTreasureValues else { return nil }
         let treasureValue = items.reduce(0) { total, item in
             total + (item[.takeValue] ?? 0) + (item[.depositValue] ?? 0)
         }
-        guard !awards.isEmpty || treasureValue != 0 else { return nil }
         return awards.values.reduce(0, +) + treasureValue
     }
 }

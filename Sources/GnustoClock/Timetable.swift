@@ -99,8 +99,16 @@ public struct Timetable: Sendable {
     /// - Parameter stops: the day's appointments, in any order — they are
     ///   sorted here.
     public init(stops: [Stop]) {
-        precondition(!stops.isEmpty, "Gnusto: a timetable needs at least one stop.")
-        self.stops = stops.sorted { $0.time < $1.time }
+        guard !stops.isEmpty else {
+            fatalError("Gnusto: a timetable needs at least one stop.")
+        }
+        let sorted = stops.sorted { $0.time < $1.time }
+        for pair in zip(sorted, sorted.dropFirst()) where pair.0.time == pair.1.time {
+            fatalError(
+                "Gnusto: timetable has duplicate stop time \(pair.0.time); "
+                    + "each stop must have a distinct time of day.")
+        }
+        self.stops = sorted
     }
 
     /// Which stop is current at a given time: the latest one at or before it,

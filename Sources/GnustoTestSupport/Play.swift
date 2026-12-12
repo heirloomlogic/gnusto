@@ -202,10 +202,20 @@ public func output(before marker: String, in transcript: String) -> String {
 ///   - transcript: the transcript to search.
 /// - Returns: that room's paragraph, or "" when the heading never appears.
 public func frame(headed name: String, in transcript: String) -> String {
-    guard let heading = transcript.range(of: "\n\(name)\n", options: .backwards) else {
+    let candidates: [String.Index] = [
+        transcript.range(of: "\n\(name)\n", options: .backwards)?.upperBound,
+        transcript.hasPrefix("\(name)\n")
+            ? transcript.index(transcript.startIndex, offsetBy: name.count + 1) : nil,
+        transcript.range(of: "\n\(name), in ", options: .backwards).flatMap { match in
+            transcript[match.upperBound...].firstIndex(of: "\n").map { transcript.index(after: $0) }
+        },
+        transcript.hasPrefix("\(name), in ")
+            ? transcript.firstIndex(of: "\n").map { transcript.index(after: $0) } : nil,
+    ].compactMap { $0 }
+    guard let start = candidates.max() else {
         return ""
     }
-    return output(before: "\n> ", in: String(transcript[heading.upperBound...]))
+    return output(before: "\n> ", in: String(transcript[start...]))
 }
 
 /// How many times `needle` occurs in `haystack` — the count assertions in

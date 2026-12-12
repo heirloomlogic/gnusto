@@ -321,9 +321,12 @@ public struct MeleeCombat: GameContent {
         onKnockout: @escaping @Sendable () -> Void = {},
         onDefeat: @escaping @Sendable () -> Void = {}
     ) -> Rules {
+        let _ = Self.requirePositiveStrength(strength, named: "villain \"\(key)\" strength")
         let _ = Self.requireRotatingProse(prose.miss, named: "VillainProse.miss")
         let _ = Self.requireRotatingProse(prose.wound, named: "VillainProse.wound")
         actor.before(.attack) {
+            guard command.actor == nil, command.directObject?.id == actor.id else { return }
+            try require(actor.isReachable, else: gameText.cantReach(actor.definiteNoun))
             // Resolve the weapon: `.weapon` is the source of truth, and the
             // optional list only narrows it for a villain with a special
             // vulnerability. Otherwise the player's keenest held weapon
@@ -368,6 +371,12 @@ public struct MeleeCombat: GameContent {
             // to put an actor down by its own means, and then there is no ledger
             // entry to find. Either way he is on the floor and the blow lands
             // clean. (#508)
+            // Sync external wakeups: if game logic cleared `actor.isUnconscious`
+            // directly, clear the stale stun countdown so an awake villain is
+            // not treated as helpless.
+            if ledger.stunned[key] != nil, !actor.isUnconscious {
+                ledger.stunned[key] = nil
+            }
             if ledger.stunned[key] != nil || actor.isUnconscious {
                 // Finishing the unconscious: no roll, the blow lands clean.
                 stun(actor, key: key, turnsLeft: nil)
@@ -404,6 +413,14 @@ public struct MeleeCombat: GameContent {
             onDefeat()
             actor.vanish()
             try handled()
+        }
+    }
+
+    /// Rejects non-positive strength values at registration so a villain or
+    /// player combatant cannot enter a fight with zero or negative hit points.
+    private static func requirePositiveStrength(_ value: Int, named label: String) {
+        guard value >= 1 else {
+            fatalError("GnustoMeleeCombat: \(label) was \(value); it must be at least 1.")
         }
     }
 
@@ -477,6 +494,7 @@ public struct MeleeCombat: GameContent {
         prose: AggressionProse,
         onRecovery: @escaping @Sendable () -> Void = {}
     ) -> TimedEvent {
+        Self.requirePositiveStrength(playerStrength, named: "aggression \"\(name)\" playerStrength")
         Self.requireRotatingProse(prose.miss, named: "AggressionProse.miss")
         Self.requireRotatingProse(prose.wound, named: "AggressionProse.wound")
         return daemon(name, autostart: true) {
@@ -510,14 +528,19 @@ public struct MeleeCombat: GameContent {
             // Recovery consumes this whole tick for every behavior. Keep the
             // shared flag set until commit, so later daemons also abstain.
             if let stunTurns = ledgered.stunned[key] {
-                if stunTurns == 0 {
-                    ledger.stunned[key] = nil
-                    actor.recoverAfterTurn()
-                    onRecovery()
-                } else {
-                    stun(actor, key: key, turnsLeft: stunTurns - 1)
+                if actor.isUnconscious {
+                    if stunTurns == 0 {
+                        ledger.stunned[key] = nil
+                        actor.recoverAfterTurn()
+                        onRecovery()
+                    } else {
+                        stun(actor, key: key, turnsLeft: stunTurns - 1)
+                    }
+                    return
                 }
-                return
+                // External game code woke the actor directly; drop the stale
+                // countdown and let the awake villain take their turn normally.
+                ledger.stunned[key] = nil
             }
             // And a knockout the game took by its own means, which has no
             // ledger entry behind it and so no countdown to run. There is
