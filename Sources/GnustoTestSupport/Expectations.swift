@@ -116,7 +116,11 @@ public func expectNoAmbiguity(
 /// - Parameter line: the stock line to render.
 /// - Returns: the longest fragment every sentence that line can print contains.
 public func stockFragment(of line: any StockLine) -> String {
-    let samples = line.samples
+    guard !line.isLive else { return "" }
+    return commonFragment(of: line.samples)
+}
+
+private func commonFragment(of samples: [String]) -> String {
     guard let first = samples.first else { return "" }
     guard samples.count > 1 else { return first }
 
@@ -141,6 +145,40 @@ public func stockFragment(of line: any StockLine) -> String {
     return prefix >= suffix ? String(first.prefix(prefix)) : String(first.suffix(suffix))
 }
 
+/// Longest contiguous substring shared by every string in `samples`, used when
+/// prefix/suffix intersection is shorter than a meaningful phrase (e.g. a
+/// template with a variable noun at both ends).
+private func longestCommonSubstring(of samples: [String]) -> String {
+    guard let shortest = samples.min(by: { $0.count < $1.count }), !shortest.isEmpty else {
+        return ""
+    }
+    guard samples.count > 1 else { return shortest }
+    let chars = Array(shortest)
+    let others = samples.filter { $0 != shortest }
+    var best = ""
+    for start in chars.indices {
+        var end = start + best.count + 1
+        while end <= chars.count {
+            let candidate = String(chars[start..<end])
+            guard others.allSatisfy({ $0.contains(candidate) }) else { break }
+            best = candidate
+            end += 1
+        }
+    }
+    return best
+}
+
+private func stockFragments(of line: any StockLine) -> [String] {
+    guard !line.isLive else { return [] }
+    return line.sampleGroups.compactMap { group in
+        let edge = commonFragment(of: group)
+        if edge.count >= 5 { return edge }
+        let inner = longestCommonSubstring(of: group)
+        let chosen = inner.count > edge.count ? inner : edge
+        return chosen.count >= 2 ? chosen : nil
+    }
+}
+
 /// Records a Swift Testing issue for every engine stock line that survives in a
 /// transcript.
 ///
@@ -162,15 +200,16 @@ public func expectNoStockRefusal(
     sourceLocation: SourceLocation = #_sourceLocation
 ) {
     for refusal in refusals {
-        let fragment = stockFragment(of: refusal)
-        guard !fragment.isEmpty, transcript.contains(fragment) else { continue }
-        Issue.record(
-            """
-            The engine answered an act the prose offered: "\(fragment)".\(note.isEmpty ? "" : " \(note)")
-            Transcript:
-            \(transcript)
-            """,
-            sourceLocation: sourceLocation)
+        for fragment in stockFragments(of: refusal) where transcript.contains(fragment) {
+            Issue.record(
+                """
+                The engine answered an act the prose offered: "\(fragment)".\(note.isEmpty ? "" : " \(note)")
+                Transcript:
+                \(transcript)
+                """,
+                sourceLocation: sourceLocation)
+            break
+        }
     }
 }
 
@@ -237,6 +276,10 @@ public func engineVoicedStubLines(in ours: GameText.StubReplies) -> [String] {
                 """)
             continue
         }
+        // A `.live { … }` line reads turn state and cannot be sampled outside a
+        // turn frame; because no engine stock stub is `.live`, one assigned by
+        // the game is game-voiced by construction.
+        if mine.isLive && !theirs.isLive { continue }
         if zip(mine.samples, theirs.samples).contains(where: { $0 == $1 }) {
             voiced.append(label)
         }

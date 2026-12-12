@@ -120,7 +120,9 @@ public struct Clock: GameContent {
         format: TimeFormat = .twelveHour,
         text: Text = Text()
     ) {
-        precondition(minutesPerTurn >= 1, "Gnusto: a clock needs at least a minute per turn.")
+        guard minutesPerTurn >= 1 else {
+            fatalError("Gnusto: a clock needs at least a minute per turn.")
+        }
         self.start = start
         self.minutesPerTurn = minutesPerTurn
         self.format = format

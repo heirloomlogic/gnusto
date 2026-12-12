@@ -89,28 +89,30 @@ extension Clock {
             // this one, and only a tick that is may walk the day forward over
             // the stops in between.
             func keep(_ stop: Int) {
-                schedulePlaces.byDaemon[name] = Clock.Place(stop: stop, minutes: elapsed)
+                // Read live `elapsedMinutes` on each write so a stop's
+                // `perform:` that advances or sets the clock does not leave a
+                // stale pre-jump timestamp behind.
+                schedulePlaces.byDaemon[name] = Clock.Place(stop: stop, minutes: elapsedMinutes)
             }
 
-            // Offstage entirely: keep his place in the day, and nothing else.
-            guard let here = actor.location else {
+            // Offstage, enclosed, carried, or unconscious: keep his place in
+            // the day, and nothing else.
+            guard let here = actor.standingLocation, !actor.isUnconscious else {
                 keep(due)
                 return
             }
 
             let stop = timetable.stops[due]
             if here != stop.destination {
-                // Read the player's vantage point once, before the move, so
-                // both lines are judged against where the player was standing
-                // when it happened.
                 let playerRoom = player.location
-                let playerSees = playerRoom.isLit
 
-                if let departure = stop.departure, playerSees, playerRoom == here {
+                if let departure = stop.departure, playerRoom.isLit, playerRoom == here {
                     say(departure)
                 }
                 actor.move(to: stop.destination)
-                if let arrival = stop.arrival, playerSees, playerRoom == stop.destination {
+                // Re-check light after moving: an actor carrying a light source
+                // illuminates the room they enter.
+                if let arrival = stop.arrival, playerRoom.isLit, playerRoom == stop.destination {
                     say(arrival)
                 }
             }
@@ -146,6 +148,8 @@ extension Clock {
             // kept and the next tick resumes at the one after it rather than
             // dropping the rest of the walk for good.
             for index in timetable.indices(after: last.stop, through: due) {
+                guard isDaemonActive(name), actor.standingLocation != nil, !actor.isUnconscious
+                else { break }
                 keep(index)
                 try timetable.stops[index].perform?()
             }

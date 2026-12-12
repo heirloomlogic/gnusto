@@ -1,4 +1,9 @@
 import Foundation
+import GnustoActors
+import GnustoConversation
+import GnustoMeleeCombat
+import GnustoScoring
+import GnustoSpellcasting
 import GnustoTestSupport
 import Testing
 
@@ -313,6 +318,86 @@ struct AuditRegressionTests {
             expect: "> examine xyzzyecho")
         let verdict = try #require(outcome.verdict)
         #expect(!verdict.found)
+    }
+
+    // MARK: - Plugins & TestSupport Regressions
+
+    @Test("Conversation rolls back heard/fact when a topic handler throws refuse")
+    func pluginActorAndConversationRegressions() async throws {
+        struct TalkGame: Game {
+            let title = "Talk"
+            let intro = "Parlor."
+            let parlor = Location { name("Parlor") }
+            let witness = Actor { name("witness") }
+            let talk = Conversation()
+            @Global var blockReply = true
+
+            var content: GameContents { talk }
+            var map: WorldMap {
+                player.starts(in: parlor)
+                witness.starts(in: parlor)
+            }
+            var rules: Rules {
+                talk.topics(of: witness) {
+                    topic("secret", learning: Fact("learnedSecret"), again: "Already told.") {
+                        if blockReply {
+                            try refuse("Not yet.")
+                        }
+                        say("The secret is out.")
+                    }
+                }
+            }
+        }
+
+        let world = try GameWorld(game: TalkGame())
+        _ = await world.begin()
+
+        let r1 = await world.perform("ask witness about secret")
+        #expect(r1.prose.contains("Not yet."))
+
+        let r2 = await world.perform("ask witness about secret")
+        #expect(r2.prose.contains("Not yet."))
+        #expect(!r2.prose.contains("Already told."))
+    }
+
+    @Test("Spellcasting deducts cost when effect exits with handled() and clamps mana at zero")
+    func spellcastingCommitsCostOnHandled() async throws {
+        struct CastGame: Game {
+            let title = "Cast"
+            let intro = "Tower."
+            let tower = Location { name("Tower") }
+            let magic = Spellcasting(memorySlots: 1, maxMana: 5)
+
+            var content: GameContents { magic }
+            var verbs: [SyntaxRule] { [.glow] }
+            var actions: [IntentAction] {
+                magic.spell(.glow, called: "glow", cost: .energy(4)) {
+                    say("A bright flash!")
+                    try handled()
+                }
+            }
+            var map: WorldMap {
+                player.starts(in: tower)
+            }
+        }
+
+        let transcript = try await play(CastGame(), ["glow", "spells", "glow"])
+        expectInOrder(
+            transcript,
+            [
+                "A bright flash!",
+                "1 of 5",
+                "lack the magical energy",
+            ])
+    }
+
+    @Test("stockFragment and expectNoStockRefusal handle .live lines without crashing")
+    func stockFragmentHandlesLiveLines() {
+        let liveLine: GameText.Line<GameText.Nothing> = .live {
+            "Should never be called outside a turn."
+        }
+        #expect(stockFragment(of: liveLine).isEmpty)
+        expectNoStockRefusal("Ordinary game prose.", [liveLine])
     }
 }
 

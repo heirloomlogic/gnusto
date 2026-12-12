@@ -72,11 +72,16 @@ func cachedWorld(
     request: SeedRequest
 ) throws -> GameWorld {
     let key = ObjectIdentifier(type(of: game))
-    let prepared = try preparedGames.withLock { cache in
-        if let hit = cache[key] { return hit }
+    let prepared: PreparedGame
+    if let hit = preparedGames.withLock({ $0[key] }) {
+        prepared = hit
+    } else {
         let built = try PreparedGame(game)
-        cache[key] = built
-        return built
+        prepared = preparedGames.withLock { cache in
+            if let hit = cache[key] { return hit }
+            cache[key] = built
+            return built
+        }
     }
     return GameWorld(
         prepared: prepared,
