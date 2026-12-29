@@ -15,7 +15,7 @@ This file is a map, not a manual. The DocC articles in `Sources/Gnusto/Documenta
 | `Tests/GnustoTests/` | one suite per subject; `Support/` holds the fixture games |
 | `docs/games/*.md` | per-game design docs — **story-and-copy source of truth**, iterated separately from code. Not every game has one; alongside each, its play-test round reports and ledger |
 | `docs/playtesting.md` | how to play a game by hand and read the transcript as prose, plus the calibration answer key |
-| `.agents/skills/playtest/`, `.claude/workflows/playtest.js` | the automated play-test harness: subagents play, read prose, and report lines untrue of their frame. `bin/playtest-preflight` is its front door — see "Kicking off a play-test round" |
+| `.agents/skills/playtest/` / `.claude/skills/playtest/`, `.claude/workflows/playtest.js` | the automated play-test harness: subagents play, read prose, and report lines untrue of their frame. `bin/playtest-preflight` is its front door — see "Kicking off a play-test round" |
 | `.playtest/<Game>/routes/`, `bin/playtest-routes` | committed **deep starts**: a named command list, its seed and the frame it ends in, one JSON file each. `open({start:})` and `bin/playtest-replay --start` are the two doors, and a game with none needs none. `distill` is where new ones come from — a round's own play, shrunk against a replay predicate |
 | `bin/playtest-replay` | one-line non-interactive replay of any game, seed pinned |
 | `bin/gnusto-mcp`, `.mcp.json` | every demo game as an MCP play-test server — an agent opens a session, takes turns, and is told what it was shown and never followed up. One binary is one game, so no tool takes a game name. The server is the `Playtest` package trait, on by default; `--disable-default-traits` drops `Sources/Gnusto/Playtest/` out of the build entirely |
@@ -98,9 +98,9 @@ Four facts that bite and are not guessable from the code:
 
 `bin/gnusto-mcp` asks `bin/build-game` to validate the generated development launcher's fingerprint, and a warm hit invokes no SwiftPM. Source edits/deletions, catalog changes, dependencies and a local front-end checkout invalidate the cached binary. `GNUSTO_MCP_BUILD=1` forces a rebuild. Development and deployment have separate scratch paths, so an export cannot replace the MCP server. Cold builds can take minutes; preflight primes them serially before clients connect, and `.claude/settings.json` sets `MCP_TIMEOUT` to 180000.
 
-Measuring a harness change wants a **control binary run through the same dispatch**, never a comparison against numbers recorded in an earlier round, and only Dungeon has the map size to confirm a result. `.agents/skills/playtest/SKILL.md`, "Measuring a change to the harness", says why both of those cost real work when ignored.
+Measuring a harness change wants a **control binary run through the same dispatch**, never a comparison against numbers recorded in an earlier round, and only Dungeon has the map size to confirm a result. The `playtest` skill (`SKILL.md` under `.agents/skills/playtest/` or `.claude/skills/playtest/`), "Measuring a change to the harness", says why both of those cost real work when ignored.
 
-`bin/playtest-replay` stays even though the server can replay too: the calibration workflow in `.agents/skills/playtest/SKILL.md` builds from a worktree at an old commit, and a 2026-07 commit has no `--mcp`. Retiring the script retires calibration, which is the regression test for the whole harness.
+`bin/playtest-replay` stays even though the server can replay too: the calibration workflow in the `playtest` skill builds from a worktree at an old commit, and a 2026-07 commit has no `--mcp`. Retiring the script retires calibration, which is the regression test for the whole harness.
 
 CI runs the strict lint, and runs the play-test harness dry run beside it. Run both before you claim done.
 
